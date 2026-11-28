@@ -2002,8 +2002,8 @@ async function handlePrimeHindiBulkRequest(req,res) {
       const quote=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
       const csv=[['Episode','Language','Player URL','Status','Error'],...rows.map(x=>[x.episode,x.language,x.playerUrl,x.status,x.error])].map(row=>row.map(quote).join(',')).join(String.fromCharCode(13,10));
       const filename=slug+'-season-'+season+'-players.csv';
-      res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
       const formattedText=formatSeasonOutput({anime,season,episodes:sorted.map(([episode,episodeUrl])=>({episode,episodeUrl,title:rows.find(r=>r.episode===episode&&r.title)?.title||("Episode "+episode),links:rows.filter(r=>r.episode===episode&&r.status==='SUCCESS')}))});
+      res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
       res.end(JSON.stringify({command:'/seasons '+anime+' | '+season+' | '+language,filename,csv,rows,formattedText,discoveredEpisodes:sorted.length}));
     } finally {activeBulkUsers.delete(jobKey);bulkBusy=activeBulkUsers.size>0;}
   } catch(error) {
