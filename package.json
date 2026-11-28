@@ -9,7 +9,7 @@
     "uploader": "node uploader.js",
     "start:all": "node start-all.js",
     "check": "node --check bot.js && node --check uploader.js && node --check start-all.js",
-    "test": "node test-subscription.js"
+    "test": "node test-subscription.js && node test-multilanguage-output.js"
   },
   "engines": {
     "node": ">=22"
