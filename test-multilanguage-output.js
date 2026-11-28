@@ -7,7 +7,7 @@ const defaults = [
   { playerUrl: "https://cybervynx.com/e/sample", linkType: "DEFAULT" }
 ];
 const tracks = ["Hindi", "Tamil", "Malayalam", "English", "Japanese"].map((language, i) => ({
-  playerUrl: \`https://player.abyssplayer.com/sample-\${i}\`, language, linkType: "ABYSS"
+  playerUrl: "https://player.abyssplayer.com/sample-" + i, language, linkType: "ABYSS"
 }));
 const links = [...defaults, ...tracks];
 assert.equal(normalizeEpisodeLink({ playerUrl: "javascript:alert(1)", language: "Hindi" }), null);
