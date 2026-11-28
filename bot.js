@@ -7,7 +7,8 @@ const { canWatchEpisode, recordWatch, formatStatus, isUserVip } = require("./sub
 const { findVideo, registerVideo, deliverProtectedVideo } = require("./video-vault");
 const { registerVipPayment } = require("./vip-payment");
 const { registerForceSubscribe } = require("./force-subscribe");
-const { fetchEpisodeAbyssFromAllMirrors, speculativePrefetch, isAbyssUrl, MIRROR_DOMAINS } = require("./mirror-manager");
+const { fetchEpisodeAbyssFromAllMirrors, fetchEpisodeLinksFromAllMirrors, speculativePrefetch, isAbyssUrl, MIRROR_DOMAINS } = require("./mirror-manager");
+const { formatSeasonOutput } = require("./episode-multilanguage");
 const { discoverAnimeSeries } = require("./anime-discovery");
 
 const ALLOWED_ANIME_DOMAINS = [
@@ -786,48 +787,35 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
 
 async function collectBulkLinks(sorted, language = "All") {
   const results = [];
-  const MAX_TEST_EPISODES = 30;
-  const items = sorted.slice(0, MAX_TEST_EPISODES);
-
-  // 10x Concurrent Worker Pool (Batches of 5 concurrent extractions)
-  const BATCH_SIZE = 5;
+  const items = sorted.slice(0, 30);
+  const wanted = String(language || "All").toLowerCase();
+  const BATCH_SIZE = 2;
   for (let i = 0; i < items.length; i += BATCH_SIZE) {
     const chunk = items.slice(i, i + BATCH_SIZE);
-    const chunkResults = await Promise.allSettled(
-      chunk.map(async ([episode, url]) => {
-        const links = await getCachedAbyssLinks(url);
-        const selected = language.toLowerCase() === "all"
-          ? links
-          : links.filter(item =>
-            item.language.toLowerCase() === language.toLowerCase()
-          );
-        return { episode, selected, count: selected.length };
-      })
-    );
-
-    for (const cr of chunkResults) {
-      if (cr.status === "fulfilled") {
-        const { episode, selected } = cr.value;
-        for (const item of selected) {
-          results.push({
-            episode,
-            language: item.language,
-            playerUrl: item.link,
-            status: "SUCCESS",
-            error: ""
-          });
-        }
-        if (selected.length === 0) {
-          results.push({
-            episode,
-            language,
-            playerUrl: "",
-            status: "NOT_AVAILABLE",
-            error: "No matching language link found"
-          });
-        }
+    const chunkResults = await Promise.allSettled(chunk.map(async ([episode, episodeUrl]) => {
+      const match = String(episodeUrl).match(/\/episode\/([^/]+)-(\d+)x(\d+)\/?$/i);
+      if (!match) return { episode, episodeUrl, title: "Episode " + episode, selected: [] };
+      const found = await fetchEpisodeLinksFromAllMirrors(match[1], Number(match[2]), Number(match[3]));
+      const selected = (found.links || []).filter(link =>
+        wanted === "all" || link.linkType === "DEFAULT" || String(link.language).toLowerCase() === wanted
+      );
+      return { episode, episodeUrl, title: found.title || ("Episode " + episode), selected };
+    }));
+    for (const result of chunkResults) {
+      if (result.status !== "fulfilled") continue;
+      const { episode, episodeUrl, title, selected } = result.value;
+      if (selected.length) {
+        for (const item of selected) results.push({
+          episode, episodeUrl, title, language: item.language || "Unknown",
+          playerUrl: item.playerUrl, linkType: item.linkType || (item.isAbyss ? "ABYSS" : "DEFAULT"),
+          sourceMirror: item.sourceMirror || "", status: "SUCCESS", error: ""
+        });
+      } else {
+        results.push({ episode, episodeUrl, title, language, playerUrl: "", linkType: "UNKNOWN",
+          sourceMirror: "", status: "NOT_AVAILABLE", error: "No matching language/server link found" });
       }
     }
+    if (i + BATCH_SIZE < items.length) await new Promise(resolve => setTimeout(resolve, 250));
   }
   return results;
 }
@@ -954,6 +942,18 @@ bot.command("bulk", async (ctx) => {
           `🔗 Links found: ${bulkLinks.filter(x => x.status === "SUCCESS").length}\n` +
           `📺 Episodes checked: ${Math.min(sorted.length, 30)}`
       }
+    );
+    const seasonText = formatSeasonOutput({
+      anime, season,
+      episodes: sorted.map(([episode, episodeUrl]) => ({
+        episode, episodeUrl,
+        title: bulkLinks.find(r => r.episode === episode && r.title)?.title || ("Episode " + episode),
+        links: bulkLinks.filter(r => r.episode === episode && r.status === "SUCCESS")
+      }))
+    });
+    await ctx.replyWithDocument(
+      new InputFile(Buffer.from(seasonText, "utf8"), slug + "-season-" + season + "-multilang.txt"),
+      { caption: anime + " — Season " + season + " | Multi-language + default servers" }
     );
     console.log("📦 Bulk extracted links:", bulkLinks.length);
     const preview = bulkLinks.map(item =>
@@ -1238,6 +1238,16 @@ async function processSeasonJob(ctx, job) {
       const filename = `${slug}-season-${season}-multi.csv`;
       await sendCsvWithRetry(ctx, csv, filename,
         `📺 ${job.anime} S${season} | ${sorted.length} episodes | ${rows.filter(r => r.status === "SUCCESS").length} links`);
+      const seasonText = formatSeasonOutput({
+        anime: job.anime, season,
+        episodes: sorted.map(([episode, episodeUrl]) => ({
+          episode, episodeUrl,
+          title: rows.find(r => r.episode === episode && r.title)?.title || ("Episode " + episode),
+          links: rows.filter(r => r.episode === episode && r.status === "SUCCESS")
+        }))
+      });
+      await sendCsvWithRetry(ctx, seasonText, slug + "-season-" + season + "-multilang.txt",
+        "Multi-language and all default-server links");
       job.results = job.results.filter(r => r.season !== season);
       job.results.push({ season, status: limited ? "RATE_LIMITED" : "SUCCESS", episodes: sorted.length,
         links: rows.filter(r => r.status === "SUCCESS").length, filename, at: nowIso() });
@@ -1376,7 +1386,7 @@ bot.command("seasons", async ctx => {
   let seasons;
   try { seasons = parseSeasonRange(range); }
   catch (error) { return ctx.reply(`❌ ${error.message}`); }
-  const selectedLanguage = ["All", "Hindi", "Tamil", "Telugu", "Kannada", "English", "Japanese"]
+  const selectedLanguage = ["All", "Hindi", "Tamil", "Malayalam", "Telugu", "Kannada", "English", "Japanese"]
     .find(item => item.toLowerCase() === language.toLowerCase());
   if (!selectedLanguage) return ctx.reply("❌ Unsupported language.");
   const job = newJob(anime, seasons, selectedLanguage);
@@ -1975,7 +1985,7 @@ async function handlePrimeHindiBulkRequest(req,res) {
   try {
     for await(const chunk of req){raw+=chunk.toString('utf8');if(raw.length>65536){res.writeHead(413);res.end();return;}}
     const input=JSON.parse(raw||'{}'),anime=String(input.anime||'').trim(),season=Number(input.season),language=String(input.language||'').trim();
-    if(!/^[\w\s:.'-]{1,100}$/.test(anime)||!Number.isSafeInteger(season)||season<1||season>100||!['Hindi','Tamil','Telugu','Kannada','English','Japanese','All'].includes(language)){
+    if(!/^[\w\s:.'-]{1,100}$/.test(anime)||!Number.isSafeInteger(season)||season<1||season>100||!['Hindi','Tamil','Malayalam','Telugu','Kannada','English','Japanese','All'].includes(language)){
       res.writeHead(400,{'Content-Type':'application/json'});res.end(JSON.stringify({error:'Invalid anime, season or language'}));return;
     }
     const jobKey='web:'+Date.now()+':'+crypto.randomBytes(4).toString('hex');
@@ -1988,12 +1998,13 @@ async function handlePrimeHindiBulkRequest(req,res) {
       // bot's established mirror-probe workflow still discovers the season.
       const sorted=await discoverSeasonEpisodes(slug,season,new Map());
       const links=await collectBulkLinks(sorted,language);
-      const rows=links.map(x=>({episode:Number(x.episode),language:String(x.language||language),playerUrl:String(x.playerUrl||''),status:String(x.status||'SUCCESS'),error:String(x.error||'')}));
+      const rows=links.map(x=>({episode:Number(x.episode),language:String(x.language||language),playerUrl:String(x.playerUrl||''),status:String(x.status||'SUCCESS'),error:String(x.error||''),linkType:String(x.linkType||'DEFAULT'),sourceMirror:String(x.sourceMirror||''),episodeUrl:String(x.episodeUrl||''),title:String(x.title||'')}));
       const quote=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
       const csv=[['Episode','Language','Player URL','Status','Error'],...rows.map(x=>[x.episode,x.language,x.playerUrl,x.status,x.error])].map(row=>row.map(quote).join(',')).join(String.fromCharCode(13,10));
       const filename=slug+'-season-'+season+'-players.csv';
+      const formattedText=formatSeasonOutput({anime,season,episodes:sorted.map(([episode,episodeUrl])=>({episode,episodeUrl,title:rows.find(r=>r.episode===episode&&r.title)?.title||("Episode "+episode),links:rows.filter(r=>r.episode===episode&&r.status==='SUCCESS')}))});
       res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
-      res.end(JSON.stringify({command:'/seasons '+anime+' | '+season+' | '+language,filename,csv,rows,discoveredEpisodes:sorted.length}));
+      res.end(JSON.stringify({command:'/seasons '+anime+' | '+season+' | '+language,filename,csv,rows,formattedText,discoveredEpisodes:sorted.length}));
     } finally {activeBulkUsers.delete(jobKey);bulkBusy=activeBulkUsers.size>0;}
   } catch(error) {
     console.error('[PrimeHindi bulk bridge]',error.message);

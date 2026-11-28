@@ -563,6 +563,74 @@ async function fetchEpisodeAbyssFromAllMirrors(slug, season, episode, preferredL
 }
 
 /**
+ * Bulk-only collector: aggregate successful AnimeSalt mirror responses without
+ * changing the existing live playback Promise.any resolver.
+ */
+async function extractDefaultServersFromEpisodePage(slug, season, episode, host) {
+  const pageUrl = "https://" + host + "/episode/" + slug + "-" + season + "x" + episode + "/";
+  const html = await fastFetchText(pageUrl);
+  const $ = cheerio.load(html);
+  const title = ($("h1").first().text() || $(".entry-title").first().text() || $("title").first().text())
+    .replace(/\s+/g, " ").trim().slice(0, 180);
+  const candidates = [];
+  $("iframe, video, video source, [data-url], [data-src], [data-link], a[href*='ravok'], a[href*='cybervynx']").each((_, el) => {
+    const node = $(el);
+    const values = ["data-src", "data-url", "data-link", "src", "href"].map(key => node.attr(key)).filter(Boolean);
+    for (const raw of values) {
+      let parsed;
+      try { parsed = new URL(raw, pageUrl); } catch { continue; }
+      if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) continue;
+      const targetHost = parsed.hostname.toLowerCase();
+      if (targetHost === host || /animesalt|abyssplayer|abyss\.to|abysscdn/i.test(targetHost)) continue;
+      if (/telegram|facebook|instagram|twitter|discord|youtube|google|cloudflare/i.test(targetHost)) continue;
+      const label = (node.attr("title") || node.attr("aria-label") || node.text() || "").replace(/\s+/g, " ").trim();
+      candidates.push({
+        language: "Default", playerUrl: parsed.href, linkType: "DEFAULT",
+        sourceMirror: host, serverLabel: label || "Default"
+      });
+    }
+  });
+  return { title, links: [...new Map(candidates.map(item => [item.playerUrl, item])).values()] };
+}
+
+async function fetchEpisodeLinksFromAllMirrors(slug, season, episode) {
+  const cleanSlug = String(slug || "").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "");
+  const sNum = Number(season) || 1;
+  const eNum = Number(episode) || 1;
+  const hosts = ["animesalt.cx", "animesalttv.to", "animesalt.at", "animesalt.me"];
+  const tasks = [
+    extractCx(cleanSlug, sNum, eNum), extractTvTo(cleanSlug, sNum, eNum),
+    extractAt(cleanSlug, sNum, eNum), extractMe(cleanSlug, sNum, eNum),
+    ...hosts.map(host => extractDefaultServersFromEpisodePage(cleanSlug, sNum, eNum, host))
+  ];
+  const settled = await Promise.allSettled(tasks);
+  const links = [];
+  let title = "";
+  for (const result of settled) {
+    if (result.status !== "fulfilled" || !result.value) continue;
+    const value = result.value;
+    if (value.title && !title) title = value.title;
+    for (const item of value.links || []) {
+      const playerUrl = String(item.playerUrl || item.link || "").trim();
+      let parsed;
+      try { parsed = new URL(playerUrl); } catch { continue; }
+      if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) continue;
+      const isAbyss = item.isAbyss === true || /abyssplayer\.com|abyss\.to|abysscdn/i.test(playerUrl);
+      links.push({
+        language: isAbyss ? (item.language || "Unknown") : "Default",
+        playerUrl: parsed.href, linkType: isAbyss ? "ABYSS" : "DEFAULT",
+        isAbyss, sourceMirror: item.mirror || item.sourceMirror || value.mirror || "",
+        serverLabel: item.serverLabel || (isAbyss ? "Abyss (Multi-Lang)" : "Default")
+      });
+    }
+  }
+  const unique = [...new Map(links.map(item => [
+    item.linkType + "|" + String(item.language).toLowerCase() + "|" + item.playerUrl, item
+  ])).values()];
+  return { success: unique.length > 0, slug: cleanSlug, season: sNum, episode: eNum, title, links: unique };
+}
+
+/**
  * 6. Speculative Background Prefetch Engine:
  * Warms up next episodes silently in background so user clicks are ALWAYS 0ms!
  */
@@ -581,6 +649,7 @@ function speculativePrefetch(slug, season, episodes = [1, 2, 3, 4]) {
 module.exports = {
   MIRROR_DOMAINS,
   fetchEpisodeAbyssFromAllMirrors,
+  fetchEpisodeLinksFromAllMirrors,
   speculativePrefetch,
   isAbyssUrl,
   abyssMemoryCache
