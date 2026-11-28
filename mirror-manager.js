@@ -563,12 +563,11 @@ async function fetchEpisodeAbyssFromAllMirrors(slug, season, episode, preferredL
 }
 
 /**
- * Bulk-only collector: unlike the live playback resolver (Promise.any), retain
- * every successful AnimeSalt mirror's language tracks and additional server embeds.
- * This is intentionally separate so normal /episode latency/behavior stays intact.
+ * Bulk-only collector: aggregate successful AnimeSalt mirror responses without
+ * changing the existing live playback Promise.any resolver.
  */
 async function extractDefaultServersFromEpisodePage(slug, season, episode, host) {
-  const pageUrl = \`https://\${host}/episode/\${slug}-\${season}x\${episode}/\`;
+  const pageUrl = "https://" + host + "/episode/" + slug + "-" + season + "x" + episode + "/";
   const html = await fastFetchText(pageUrl);
   const $ = cheerio.load(html);
   const title = ($("h1").first().text() || $(".entry-title").first().text() || $("title").first().text())
@@ -586,16 +585,12 @@ async function extractDefaultServersFromEpisodePage(slug, season, episode, host)
       if (/telegram|facebook|instagram|twitter|discord|youtube|google|cloudflare/i.test(targetHost)) continue;
       const label = (node.attr("title") || node.attr("aria-label") || node.text() || "").replace(/\s+/g, " ").trim();
       candidates.push({
-        language: "Default",
-        playerUrl: parsed.href,
-        linkType: "DEFAULT",
-        sourceMirror: host,
-        serverLabel: label || "Default"
+        language: "Default", playerUrl: parsed.href, linkType: "DEFAULT",
+        sourceMirror: host, serverLabel: label || "Default"
       });
     }
   });
-  const unique = [...new Map(candidates.map(item => [item.playerUrl, item])).values()];
-  return { title, links: unique };
+  return { title, links: [...new Map(candidates.map(item => [item.playerUrl, item])).values()] };
 }
 
 async function fetchEpisodeLinksFromAllMirrors(slug, season, episode) {
@@ -604,10 +599,8 @@ async function fetchEpisodeLinksFromAllMirrors(slug, season, episode) {
   const eNum = Number(episode) || 1;
   const hosts = ["animesalt.cx", "animesalttv.to", "animesalt.at", "animesalt.me"];
   const tasks = [
-    extractCx(cleanSlug, sNum, eNum),
-    extractTvTo(cleanSlug, sNum, eNum),
-    extractAt(cleanSlug, sNum, eNum),
-    extractMe(cleanSlug, sNum, eNum),
+    extractCx(cleanSlug, sNum, eNum), extractTvTo(cleanSlug, sNum, eNum),
+    extractAt(cleanSlug, sNum, eNum), extractMe(cleanSlug, sNum, eNum),
     ...hosts.map(host => extractDefaultServersFromEpisodePage(cleanSlug, sNum, eNum, host))
   ];
   const settled = await Promise.allSettled(tasks);
@@ -625,16 +618,14 @@ async function fetchEpisodeLinksFromAllMirrors(slug, season, episode) {
       const isAbyss = item.isAbyss === true || /abyssplayer\.com|abyss\.to|abysscdn/i.test(playerUrl);
       links.push({
         language: isAbyss ? (item.language || "Unknown") : "Default",
-        playerUrl: parsed.href,
-        linkType: isAbyss ? "ABYSS" : "DEFAULT",
-        isAbyss,
-        sourceMirror: item.mirror || item.sourceMirror || value.mirror || "",
+        playerUrl: parsed.href, linkType: isAbyss ? "ABYSS" : "DEFAULT",
+        isAbyss, sourceMirror: item.mirror || item.sourceMirror || value.mirror || "",
         serverLabel: item.serverLabel || (isAbyss ? "Abyss (Multi-Lang)" : "Default")
       });
     }
   }
   const unique = [...new Map(links.map(item => [
-    \`\${item.linkType}|\${String(item.language).toLowerCase()}|\${item.playerUrl}\`, item
+    item.linkType + "|" + String(item.language).toLowerCase() + "|" + item.playerUrl, item
   ])).values()];
   return { success: unique.length > 0, slug: cleanSlug, season: sNum, episode: eNum, title, links: unique };
 }
