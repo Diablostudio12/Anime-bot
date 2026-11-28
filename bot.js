@@ -7,8 +7,7 @@ const { canWatchEpisode, recordWatch, formatStatus, isUserVip } = require("./sub
 const { findVideo, registerVideo, deliverProtectedVideo } = require("./video-vault");
 const { registerVipPayment } = require("./vip-payment");
 const { registerForceSubscribe } = require("./force-subscribe");
-const { fetchEpisodeAbyssFromAllMirrors, speculativePrefetch, isAbyssUrl, MIRROR_DOMAINS } = require("./mirror-manager");
-const { fetchEpisodeLinksFromAllMirrors } = require("./mirror-manager");
+const { fetchEpisodeAbyssFromAllMirrors, fetchEpisodeLinksFromAllMirrors, speculativePrefetch, isAbyssUrl, MIRROR_DOMAINS } = require("./mirror-manager");
 const { formatSeasonOutput } = require("./episode-multilanguage");
 const { discoverAnimeSeries } = require("./anime-discovery");
 
@@ -1387,7 +1386,7 @@ bot.command("seasons", async ctx => {
   let seasons;
   try { seasons = parseSeasonRange(range); }
   catch (error) { return ctx.reply(`❌ ${error.message}`); }
-  const selectedLanguage = ["All", "Hindi", "Tamil", "Telugu", "Kannada", "English", "Japanese"]
+  const selectedLanguage = ["All", "Hindi", "Tamil", "Malayalam", "Telugu", "Kannada", "English", "Japanese"]
     .find(item => item.toLowerCase() === language.toLowerCase());
   if (!selectedLanguage) return ctx.reply("❌ Unsupported language.");
   const job = newJob(anime, seasons, selectedLanguage);
@@ -1986,7 +1985,7 @@ async function handlePrimeHindiBulkRequest(req,res) {
   try {
     for await(const chunk of req){raw+=chunk.toString('utf8');if(raw.length>65536){res.writeHead(413);res.end();return;}}
     const input=JSON.parse(raw||'{}'),anime=String(input.anime||'').trim(),season=Number(input.season),language=String(input.language||'').trim();
-    if(!/^[\w\s:.'-]{1,100}$/.test(anime)||!Number.isSafeInteger(season)||season<1||season>100||!['Hindi','Tamil','Telugu','Kannada','English','Japanese','All'].includes(language)){
+    if(!/^[\w\s:.'-]{1,100}$/.test(anime)||!Number.isSafeInteger(season)||season<1||season>100||!['Hindi','Tamil','Malayalam','Telugu','Kannada','English','Japanese','All'].includes(language)){
       res.writeHead(400,{'Content-Type':'application/json'});res.end(JSON.stringify({error:'Invalid anime, season or language'}));return;
     }
     const jobKey='web:'+Date.now()+':'+crypto.randomBytes(4).toString('hex');
@@ -1999,12 +1998,13 @@ async function handlePrimeHindiBulkRequest(req,res) {
       // bot's established mirror-probe workflow still discovers the season.
       const sorted=await discoverSeasonEpisodes(slug,season,new Map());
       const links=await collectBulkLinks(sorted,language);
-      const rows=links.map(x=>({episode:Number(x.episode),language:String(x.language||language),playerUrl:String(x.playerUrl||''),status:String(x.status||'SUCCESS'),error:String(x.error||'')}));
+      const rows=links.map(x=>({episode:Number(x.episode),language:String(x.language||language),playerUrl:String(x.playerUrl||''),status:String(x.status||'SUCCESS'),error:String(x.error||''),linkType:String(x.linkType||'DEFAULT'),sourceMirror:String(x.sourceMirror||''),episodeUrl:String(x.episodeUrl||''),title:String(x.title||'')}));
       const quote=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
       const csv=[['Episode','Language','Player URL','Status','Error'],...rows.map(x=>[x.episode,x.language,x.playerUrl,x.status,x.error])].map(row=>row.map(quote).join(',')).join(String.fromCharCode(13,10));
       const filename=slug+'-season-'+season+'-players.csv';
       res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
-      res.end(JSON.stringify({command:'/seasons '+anime+' | '+season+' | '+language,filename,csv,rows,discoveredEpisodes:sorted.length}));
+      const formattedText=formatSeasonOutput({anime,season,episodes:sorted.map(([episode,episodeUrl])=>({episode,episodeUrl,title:rows.find(r=>r.episode===episode&&r.title)?.title||("Episode "+episode),links:rows.filter(r=>r.episode===episode&&r.status==='SUCCESS')}))});
+      res.end(JSON.stringify({command:'/seasons '+anime+' | '+season+' | '+language,filename,csv,rows,formattedText,discoveredEpisodes:sorted.length}));
     } finally {activeBulkUsers.delete(jobKey);bulkBusy=activeBulkUsers.size>0;}
   } catch(error) {
     console.error('[PrimeHindi bulk bridge]',error.message);
