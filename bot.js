@@ -838,7 +838,9 @@ async function collectBulkLinks(sorted, language = "All") {
   }
   results.sourceSearches = [...sourceStats.values()].sort((x, y) => x.source.localeCompare(y.source));
   return results;
-}function parseSeasonRange(input) {
+}
+
+function parseSeasonRange(input) {
   const text = String(input).trim();
   // Single season: 2
   if (/^\d+$/.test(text)) {
