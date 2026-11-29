@@ -712,25 +712,32 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
     "https://animesalttv.to",
     "https://animesalt.at"
   ];
-  const sourceSearches = candidateMirrors.map(url => ({ source: new URL(url).hostname, phase: "season-probe", outcome: "PROBED" }));
+  const sourceSearches = candidateMirrors.map(url => ({ source: new URL(url).hostname, phase: "season-probe", outcome: "PENDING", statusCode: null }));
 
   let activeMirror = "https://animesalt.cx";
   try {
-    const probePromises = candidateMirrors.map(mirror =>
-      fetch(`${mirror}/episode/${slug}-${season}x1/`, {
+    const probePromises = candidateMirrors.map(mirror => {
+      const source = new URL(mirror).hostname;
+      const record = sourceSearches.find(item => item.source === source);
+      return fetch(`${mirror}/episode/${slug}-${season}x1/`, {
         headers: { "User-Agent": "Mozilla/5.0" },
         signal: AbortSignal.timeout(3500)
       }).then(res => {
+        record.statusCode = res.status;
+        record.outcome = res.ok ? "FOUND" : res.status === 404 ? "EMPTY" :
+          res.status === 403 ? "ACCESS_BLOCKED" : res.status === 429 ? "RATE_LIMITED" : "ERROR";
         if (res.ok) return mirror;
-        throw new Error("404");
-      })
-    );
+        throw new Error(String(res.status));
+      }).catch(error => {
+        if (record.outcome === "PENDING") record.outcome = /timeout|abort/i.test(String(error.message)) ? "TIMEOUT" : "ERROR";
+        throw error;
+      });
+    });
     activeMirror = await Promise.any(probePromises);
-    sourceSearches.find(item => item.source === new URL(activeMirror).hostname).outcome = "FOUND";
     console.log(`🎯 Season ${season} discovered in parallel race on active mirror: ${activeMirror}`);
   } catch {
     console.log(`⚠️ Season ${season} Episode 1 returned 404 across candidate mirrors. Skipping.`);
-    const empty = []; empty.sourceSearches = sourceSearches.map(item => ({ ...item, outcome: "NO_SEASON_MATCH" })); return empty;
+    const empty = []; empty.sourceSearches = sourceSearches; return empty;
   }
 
   // 2. 10x Turbo Batch Discovery (Concurrent batches of 6 episodes, 0 artificial delay)
