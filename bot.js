@@ -798,7 +798,7 @@ async function collectBulkLinks(sorted, language = "All") {
   for (let i = 0; i < items.length; i += BATCH_SIZE) {
     const chunk = items.slice(i, i + BATCH_SIZE);
     const chunkResults = await Promise.allSettled(chunk.map(async ([episode, episodeUrl]) => {
-      const match = String(episodeUrl).match(/\\/episode\\/([^/]+)-(\\d+)x(\\d+)\\/?$/i);
+      const match = String(episodeUrl).match(/\/episode\/([^/]+)-(\d+)x(\d+)\/?$/i);
       if (!match) return { episode, episodeUrl, title: "Episode " + episode, selected: [], sourceSearches: [] };
       const found = await fetchEpisodeLinksFromAllMirrors(match[1], Number(match[2]), Number(match[3]));
       const selected = (found.links || []).filter(link => wanted === "all" || link.linkType === "DEFAULT" || String(link.language).toLowerCase() === wanted);
