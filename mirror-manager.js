@@ -22,6 +22,35 @@ const sourceCooldownUntil = new Map();
 const SOURCE_BLOCK_COOLDOWN_MS = 10 * 60 * 1000;
 const SOURCE_RATE_COOLDOWN_MS = 5 * 60 * 1000;
 
+const sourceSlots = new Map();
+const MAX_SOURCE_CONCURRENCY = 2;
+
+function runWithSourceLimit(host, task) {
+  const key = String(host).toLowerCase();
+  let state = sourceSlots.get(key);
+  if (!state) {
+    state = { active: 0, queue: [] };
+    sourceSlots.set(key, state);
+  }
+  return new Promise((resolve, reject) => {
+    const start = () => {
+      if (sourceCooldown(key)) {
+        resolve({ skipped: true });
+        return;
+      }
+      state.active++;
+      Promise.resolve().then(task).then(resolve, reject).finally(() => {
+        state.active--;
+        const next = state.queue.shift();
+        if (next) next();
+        else if (state.active === 0) sourceSlots.delete(key);
+      });
+    };
+    if (state.active < MAX_SOURCE_CONCURRENCY) start();
+    else state.queue.push(start);
+  });
+}
+
 function sourceCooldown(host) {
   const until = sourceCooldownUntil.get(String(host).toLowerCase()) || 0;
   if (until <= Date.now()) {
@@ -725,7 +754,9 @@ async function fetchEpisodeLinksFromAllMirrors(slug, season, episode) {
         error: "Skipped request: source cooldown active after HTTP 403/429" };
     }
     try {
-      const value = await run();
+      const value = await runWithSourceLimit(source, run);
+      if (value?.skipped) return { source, outcome: "COOLDOWN_SKIP", requestMade: false, linkCount: 0,
+        error: "Skipped request: source cooldown active after HTTP 403/429" };
       return { source, outcome: value && (value.links || []).length ? "FOUND" : "EMPTY",
         requestMade: true, linkCount: (value && value.links || []).length, value };
     } catch (error) {
