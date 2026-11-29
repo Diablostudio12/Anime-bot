@@ -714,6 +714,15 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
   ];
   const sourceSearches = candidateMirrors.map(url => ({ source: new URL(url).hostname, phase: "season-probe", outcome: "PENDING", statusCode: null }));
 
+  // Catalog discovery can supply the real episode list from AnimeSalt, FloxAnime,
+  // WatchAniDub or AnimeCenter. Treat that list as authoritative and don't force
+  // an AnimeSalt probe for a title that was found elsewhere.
+  if (episodes.size > 0) {
+    const result = [...episodes.entries()].sort((a, b) => a[0] - b[0]);
+    result.sourceSearches = sourceSearches;
+    return result;
+  }
+
   let activeMirror = "https://animesalt.cx";
   try {
     const probePromises = candidateMirrors.map(mirror => {
@@ -765,7 +774,7 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
         }
         if (hits === 0) consecutiveEmptyBatches++;
         else consecutiveEmptyBatches = 0;
-        if (consecutiveEmptyBatches >= 1 && episodes.size > 0) break;
+        // Don't stop on one missing pair: some catalogues have episode gaps or delayed uploads.\n        if (consecutiveEmptyBatches >= 3 && episodes.size > 0) break;
       }
       const discovered = [...episodes.entries()].sort((a, b) => a[0] - b[0]);
       discovered.sourceSearches = sourceSearches;
@@ -1269,7 +1278,27 @@ async function editProgress(ctx, job, message) {
 }
 async function processSeasonJob(ctx, job) {
   updateJob(job, { status: "RUNNING", startedAt: job.startedAt || nowIso(), message: "Processing" });
-  const slug = job.anime.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const inputSlug = job.anime.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  let slug = inputSlug;
+  let catalog = null;
+  try {
+    await safeReply(ctx, `🔎 Searching anime catalog for: ${job.anime}`);
+    catalog = await discoverAnimeSeries(job.anime);
+    if (catalog?.found && catalog.slug) {
+      slug = String(catalog.slug).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "");
+      updateJob(job, {
+        resolvedSlug: slug,
+        sourceDiscovery: { source: catalog.mirror || "anime-catalog", outcome: "FOUND", title: catalog.title || job.anime, seasons: catalog.seasons || [] }
+      });
+      await safeReply(ctx, `✅ Catalog match: ${catalog.title || job.anime} (${catalog.mirror || "source catalog"})`);
+    } else {
+      updateJob(job, { resolvedSlug: inputSlug, sourceDiscovery: { source: "anime-catalog-search", outcome: "NO_MATCH" } });
+      await safeReply(ctx, "ℹ️ Catalog match nahi mila; configured episode sources ko direct probe karunga.");
+    }
+  } catch (catalogError) {
+    updateJob(job, { resolvedSlug: inputSlug, sourceDiscovery: { source: "anime-catalog-search", outcome: "ERROR", error: String(catalogError.message || catalogError).slice(0, 160) } });
+    console.warn("Anime catalog lookup failed; using direct source probes:", catalogError.message);
+  }
   await editProgress(ctx, job, "▶️ Started");
   let stoppedByLimit = false;
   let stoppedByAccess = false;
@@ -1278,7 +1307,16 @@ async function processSeasonJob(ctx, job) {
     if (job.results.some(r => r.season === season && ["SUCCESS", "SKIPPED", "RATE_LIMITED"].includes(r.status))) continue;
     await safeReply(ctx, `🔍 ${job.anime} — Season ${season}`);
     try {
-      const sorted = await discoverSeasonEpisodes(slug, season, new Map());
+      const catalogEpisodes = catalog?.found && Array.isArray(catalog.episodesBySeason?.[season])
+        ? catalog.episodesBySeason[season]
+        : [];
+      const seededEpisodes = new Map(catalogEpisodes.map(ep => [
+        Number(ep), `https://animesalt.cx/episode/${slug}-${season}x${Number(ep)}/`
+      ]).filter(([ep]) => Number.isInteger(ep) && ep > 0));
+      const sorted = await discoverSeasonEpisodes(slug, season, seededEpisodes);
+      if (job.sourceDiscovery) {
+        sorted.sourceSearches = [...(sorted.sourceSearches || []), { ...job.sourceDiscovery, phase: "catalog-discovery" }];
+      }
       if (!sorted.length) {
         job.results = job.results.filter(r => r.season !== season);
         job.results.push({ season, status: "SKIPPED", episodes: 0, links: 0, sourceSearches: sorted.sourceSearches || [], at: nowIso() });
