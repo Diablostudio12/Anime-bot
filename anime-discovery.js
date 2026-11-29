@@ -246,7 +246,9 @@ async function discoverFloxAnime(query) {
           const slug = url.searchParams.get("slug") || url.searchParams.get("anime") ||
             url.pathname.match(/\/(?:anime|series|title)\/([^/?#]+)/i)?.[1] ||
             url.pathname.match(/(?:^|\/)([a-z0-9-]+)\.php$/i)?.[1];
-          if (slug) cards.push({ title, slug, detailsUrl: url.href, catalogUrl, source: "Hindi-Dub catalog" });
+          const cardText = [node.text(), node.parent().text(), node.parent().parent().text(), node.parent().parent().parent().text()].join(" ");
+          const countMatch = cardText.match(/\bTV\s*[•·]\s*(\d+)\s*eps?\b/i);
+          if (slug) cards.push({ title, slug, detailsUrl: url.href, episode_count: countMatch ? Number(countMatch[1]) : 0, catalogUrl, source: "Hindi-Dub catalog" });
         });
         selected = pickFloxSearchResult(cards, clean) || cards[0] || null;
       }
@@ -521,5 +523,8 @@ module.exports = {
   discoverWatchAniDub,
   discoverAnimeCenter,
   discoverFloxAnime,
-  discoverAllAbyssAnimeNames
+  discoverAllAbyssAnimeNames,
+  normalizeFloxTitle,
+  pickFloxSearchResult,
+  unwrapFloxSearchResults
 };
