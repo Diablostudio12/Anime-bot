@@ -597,25 +597,43 @@ async function fetchEpisodeLinksFromAllMirrors(slug, season, episode) {
   const cleanSlug = String(slug || "").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "");
   const sNum = Number(season) || 1;
   const eNum = Number(episode) || 1;
-  const hosts = ["animesalt.cx", "animesalttv.to", "animesalt.at", "animesalt.me"];
   const tasks = [
-    extractCx(cleanSlug, sNum, eNum), extractTvTo(cleanSlug, sNum, eNum),
-    extractAt(cleanSlug, sNum, eNum), extractMe(cleanSlug, sNum, eNum),
-    ...hosts.map(host => extractDefaultServersFromEpisodePage(cleanSlug, sNum, eNum, host))
+    ["animesalt.cx", () => extractCx(cleanSlug, sNum, eNum)],
+    ["animesalttv.to", () => extractTvTo(cleanSlug, sNum, eNum)],
+    ["animesalt.at", () => extractAt(cleanSlug, sNum, eNum)],
+    ["animesalt.me", () => extractMe(cleanSlug, sNum, eNum)],
+    ...["animesalt.cx", "animesalttv.to", "animesalt.at", "animesalt.me"].map(host =>
+      [host, () => extractDefaultServersFromEpisodePage(cleanSlug, sNum, eNum, host)])
   ];
-  const settled = await Promise.allSettled(tasks);
+  const settled = await Promise.allSettled(tasks.map(async ([source, run]) => {
+    try {
+      const value = await run();
+      return { source, outcome: value && (value.links || []).length ? "FOUND" : "EMPTY",
+        linkCount: (value && value.links || []).length, value };
+    } catch (error) {
+      return { source, outcome: /(?:^|\\D)403(?:\\D|$)|forbidden|access.blocked/i.test(String(error.message))
+          ? "ACCESS_BLOCKED" : /(?:^|\\D)429(?:\\D|$)|rate.limit/i.test(String(error.message))
+          ? "RATE_LIMITED" : "ERROR",
+        linkCount: 0, error: String(error.message || "Request failed").slice(0, 160) };
+    }
+  }));
   const links = [];
+  const sourceSearches = [];
   let title = "";
   for (const result of settled) {
-    if (result.status !== "fulfilled" || !result.value) continue;
-    const value = result.value;
+    if (result.status !== "fulfilled") continue;
+    const attempt = result.value;
+    sourceSearches.push({ source: attempt.source, outcome: attempt.outcome, linkCount: attempt.linkCount,
+      ...(attempt.error ? { error: attempt.error } : {}) });
+    const value = attempt.value;
+    if (!value) continue;
     if (value.title && !title) title = value.title;
     for (const item of value.links || []) {
       const playerUrl = String(item.playerUrl || item.link || "").trim();
       let parsed;
       try { parsed = new URL(playerUrl); } catch { continue; }
       if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) continue;
-      const isAbyss = item.isAbyss === true || /abyssplayer\.com|abyss\.to|abysscdn/i.test(playerUrl);
+      const isAbyss = item.isAbyss === true || /abyssplayer\\.com|abyss\\.to|abysscdn/i.test(playerUrl);
       links.push({
         language: isAbyss ? (item.language || "Unknown") : "Default",
         playerUrl: parsed.href, linkType: isAbyss ? "ABYSS" : "DEFAULT",
@@ -627,9 +645,8 @@ async function fetchEpisodeLinksFromAllMirrors(slug, season, episode) {
   const unique = [...new Map(links.map(item => [
     item.linkType + "|" + String(item.language).toLowerCase() + "|" + item.playerUrl, item
   ])).values()];
-  return { success: unique.length > 0, slug: cleanSlug, season: sNum, episode: eNum, title, links: unique };
+  return { success: unique.length > 0, slug: cleanSlug, season: sNum, episode: eNum, title, links: unique, sourceSearches };
 }
-
 /**
  * 6. Speculative Background Prefetch Engine:
  * Warms up next episodes silently in background so user clicks are ALWAYS 0ms!
