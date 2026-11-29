@@ -465,7 +465,7 @@ async function extractFloxAnime(slug, season, episode) {
     const sRes = await request(\`https://floxanimeindia.in.net/api/search.php?q=\${encodeURIComponent(query)}\`, {
       method: "GET",
       headers: { "User-Agent": "Mozilla/5.0", "Accept": "application/json,text/html;q=0.9,*/*;q=0.8" },
-      signal: AbortSignal.timeout(4500
+      signal: AbortSignal.timeout(4500)
     });
     if (sRes.statusCode === 200) {
       const contentType = String(sRes.headers["content-type"] || "").toLowerCase();
@@ -544,7 +544,6 @@ async function extractFloxAnime(slug, season, episode) {
     if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) continue;
     const host = parsed.hostname.toLowerCase();
     if (host === "floxanimeindia.in.net" || /google|facebook|instagram|youtube|telegram|discord|cloudflare/i.test(host)) continue;
-    const label = String($(html).attr?.("lang") || "");
     links.push({
       mirror: "floxanimeindia.in.net",
       language: /hindi/i.test(String(selected.title || query)) || /hindi|fan.?dub/i.test(String(selected.language || selected.audio || ""))
