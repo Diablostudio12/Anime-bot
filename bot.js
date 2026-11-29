@@ -775,8 +775,8 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
         }
         if (hits === 0) consecutiveEmptyBatches++;
         else consecutiveEmptyBatches = 0;
-        // Don't stop on one missing pair: some catalogues have episode gaps or delayed uploads.\n        if (consecutiveEmptyBatches >= 3 && episodes.size > 0) break;
-      }
+        // Continue past short episode gaps before concluding discovery.
+        if (consecutiveEmptyBatches >= 3 && episodes.size > 0) break;
       const discovered = [...episodes.entries()].sort((a, b) => a[0] - b[0]);
       discovered.sourceSearches = sourceSearches;
       return discovered;
