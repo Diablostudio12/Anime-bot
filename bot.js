@@ -777,6 +777,7 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
         else consecutiveEmptyBatches = 0;
         // Continue past short episode gaps before concluding discovery.
         if (consecutiveEmptyBatches >= 3 && episodes.size > 0) break;
+      }
       const discovered = [...episodes.entries()].sort((a, b) => a[0] - b[0]);
       discovered.sourceSearches = sourceSearches;
       return discovered;
