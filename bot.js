@@ -1305,11 +1305,11 @@ async function processSeasonJob(ctx, job) {
     const outcome = stat.found ? "FOUND" : stat.blocked ? "BLOCKED" : stat.limited ? "RATE LIMITED" : stat.error && !stat.empty ? "ERROR" : stat.empty ? "NO MATCH" : "CHECKED";
     return `• ${name}: ${outcome} (${stat.checks} checks${stat.links ? `, ${stat.links} links` : ""})`;
   });
-  const sourceDetail = sourceLines.length ? `\\n\\n🔎 Search Sources (actual bot requests)\\n${sourceLines.join("\\n")}` : "\\n\\n🔎 Search Sources: no source records";
-  const report = `📊 RYVAN Multi-Season Final Report\\n🆔 ${job.id}\\n🎬 ${job.anime} | ${job.language}\\n` +
-    `✅ Successful seasons: ${counts.success}\\n⚠️ Empty/skipped seasons: ${counts.skipped}\\n` +
-    `❌ Failed seasons: ${counts.failed}\\n🛑 Rate-limited seasons: ${counts.rateLimited}\\n🚫 Access-blocked seasons: ${counts.blocked}\\n` +
-    `📺 Processed: ${job.results.length}/${job.seasons.length}\\nStatus: ${status}` + sourceDetail;
+  const sourceDetail = sourceLines.length ? `\n\n🔎 Search Sources (actual bot requests)\n${sourceLines.join("\n")}` : "\n\n🔎 Search Sources: no source records";
+  const report = `📊 RYVAN Multi-Season Final Report\n🆔 ${job.id}\n🎬 ${job.anime} | ${job.language}\n` +
+    `✅ Successful seasons: ${counts.success}\n⚠️ Empty/skipped seasons: ${counts.skipped}\n` +
+    `❌ Failed seasons: ${counts.failed}\n🛑 Rate-limited seasons: ${counts.rateLimited}\n🚫 Access-blocked seasons: ${counts.blocked}\n` +
+    `📺 Processed: ${job.results.length}/${job.seasons.length}\nStatus: ${status}` + sourceDetail;
   await safeReply(ctx, report.slice(0, 3900));
 }
 async function drainQueue(ctx) {
