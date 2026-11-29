@@ -611,8 +611,8 @@ async function fetchEpisodeLinksFromAllMirrors(slug, season, episode) {
       return { source, outcome: value && (value.links || []).length ? "FOUND" : "EMPTY",
         linkCount: (value && value.links || []).length, value };
     } catch (error) {
-      return { source, outcome: /(?:^|\\D)403(?:\\D|$)|forbidden|access.blocked/i.test(String(error.message))
-          ? "ACCESS_BLOCKED" : /(?:^|\\D)429(?:\\D|$)|rate.limit/i.test(String(error.message))
+      return { source, outcome: /(?:^|\D)403(?:\D|$)|forbidden|access.blocked/i.test(String(error.message))
+          ? "ACCESS_BLOCKED" : /(?:^|\D)429(?:\D|$)|rate.limit/i.test(String(error.message))
           ? "RATE_LIMITED" : "ERROR",
         linkCount: 0, error: String(error.message || "Request failed").slice(0, 160) };
     }
@@ -633,7 +633,7 @@ async function fetchEpisodeLinksFromAllMirrors(slug, season, episode) {
       let parsed;
       try { parsed = new URL(playerUrl); } catch { continue; }
       if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) continue;
-      const isAbyss = item.isAbyss === true || /abyssplayer\\.com|abyss\\.to|abysscdn/i.test(playerUrl);
+      const isAbyss = item.isAbyss === true || /abyssplayer\.com|abyss\.to|abysscdn/i.test(playerUrl);
       links.push({
         language: isAbyss ? (item.language || "Unknown") : "Default",
         playerUrl: parsed.href, linkType: isAbyss ? "ABYSS" : "DEFAULT",
