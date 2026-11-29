@@ -169,40 +169,128 @@ async function discoverAnimeSeries(query) {
   return { found: false, slug: clean };
 }
 
+function normalizeFloxTitle(value) {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/\([^)]*(?:hindi|fan dub|dubbed|subbed)[^)]*\)/gi, " ")
+    .replace(/\b(?:hindi|fan[\s-]?dub(?:bed)?|dubbed|subbed)\b/gi, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function unwrapFloxSearchResults(payload) {
+  if (Array.isArray(payload)) return payload;
+  for (const key of ["results", "data", "anime", "items", "titles"]) {
+    if (Array.isArray(payload?.[key])) return payload[key];
+  }
+  return [];
+}
+
+function pickFloxSearchResult(items, query) {
+  const wanted = normalizeFloxTitle(query);
+  if (!wanted) return null;
+  const scored = items.map(item => {
+    const title = item?.title || item?.name || item?.anime_title || item?.series_title || "";
+    const normalized = normalizeFloxTitle(title);
+    const aliases = [item?.english_title, item?.romaji, item?.alt_title, item?.slug]
+      .filter(Boolean).map(normalizeFloxTitle);
+    let score = normalized === wanted ? 100 : normalized.includes(wanted) || wanted.includes(normalized) ? 65 : 0;
+    if (aliases.includes(wanted)) score = Math.max(score, 90);
+    const languageText = JSON.stringify(item?.languages || item?.audio || item?.tags || item?.type || "").toLowerCase();
+    if (/hindi/.test(languageText)) score += 15;
+    if (/fan.?dub/.test(title.toLowerCase())) score += 10;
+    return { item, score, title, normalized };
+  }).filter(x => x.score > 0).sort((a, b) => b.score - a.score);
+  return scored[0]?.item || null;
+}
+
 async function discoverFloxAnime(query) {
+  const clean = String(query || "").replace(/-/g, " ").trim();
+  if (!clean) return null;
+
+  let selected = null;
+  // Legacy JSON endpoint, but match the requested title rather than blindly taking result[0].
   try {
-    const clean = String(query || "").replace(/-/g, " ").trim();
     const searchUrl = `https://floxanimeindia.in.net/api/search.php?q=${encodeURIComponent(clean)}`;
-    const res = await fetch(searchUrl, { signal: AbortSignal.timeout(3500) });
-    if (!res.ok) return null;
-    const items = await res.json();
-    if (!Array.isArray(items) || items.length === 0) return null;
-    const target = items[0];
-    const slug = target.slug;
-
-    // Fetch anime details page to list episodes
-    const detailsRes = await fetch(`https://floxanimeindia.in.net/anime.php?slug=${encodeURIComponent(slug)}`, {
-      headers: { "User-Agent": "Mozilla/5.0" },
-      signal: AbortSignal.timeout(4000)
+    const res = await fetch(searchUrl, {
+      headers: { "User-Agent": "Mozilla/5.0", "Accept": "application/json,text/html;q=0.9,*/*;q=0.8" },
+      signal: AbortSignal.timeout(4500)
     });
-    if (!detailsRes.ok) return null;
-    const html = await detailsRes.text();
-
-    const epMatches = [...html.matchAll(/watch\.php\?anime=[^"'\s&]+&ep=(\d+)/gi)].map(m => Number(m[1]));
-    const epList = [...new Set(epMatches)].sort((a, b) => a - b);
-    if (epList.length === 0) return null;
-
-    return {
-      found: true,
-      slug,
-      title: target.title || clean,
-      mirror: "floxanimeindia.in.net",
-      seasons: [1],
-      totalEpisodes: epList.length,
-      episodesBySeason: { 1: epList }
-    };
+    if (res.ok) {
+      const contentType = String(res.headers.get("content-type") || "").toLowerCase();
+      if (contentType.includes("json")) {
+        selected = pickFloxSearchResult(unwrapFloxSearchResults(await res.json()), clean);
+      }
+    }
   } catch {}
-  return null;
+
+  // Current public catalog exposes a Hindi-Dub filter. Use it as a metadata fallback
+  // when the old API endpoint is retired; this is a normal public page, not a proxy.
+  if (!selected) {
+    try {
+      const catalogUrl = `https://floxanimeindia.in.net/search.php?lang=Hindi+Dub&q=${encodeURIComponent(clean)}`;
+      const res = await fetch(catalogUrl, {
+        headers: { "User-Agent": "Mozilla/5.0", "Accept": "text/html,application/xhtml+xml" },
+        signal: AbortSignal.timeout(5000)
+      });
+      if (res.ok) {
+        const html = await res.text();
+        const $ = require("cheerio").load(html);
+        const cards = [];
+        $("a[href]").each((_, el) => {
+          const node = $(el);
+          const title = (node.attr("title") || node.text() || node.find("img").attr("alt") || "").replace(/\s+/g, " ").trim();
+          const href = node.attr("href") || "";
+          if (!title || !href || !normalizeFloxTitle(title).includes(normalizeFloxTitle(clean))) return;
+          const url = new URL(href, catalogUrl);
+          const slug = url.searchParams.get("slug") || url.searchParams.get("anime") ||
+            url.pathname.match(/\/(?:anime|series|title)\/([^/?#]+)/i)?.[1] ||
+            url.pathname.match(/(?:^|\/)([a-z0-9-]+)\.php$/i)?.[1];
+          const cardText = [node.text(), node.parent().text(), node.parent().parent().text(), node.parent().parent().parent().text()].join(" ");
+          const countMatch = cardText.match(/\bTV\s*[•·]\s*(\d+)\s*eps?\b/i);
+          if (slug) cards.push({ title, slug, detailsUrl: url.href, episode_count: countMatch ? Number(countMatch[1]) : 0, catalogUrl, source: "Hindi-Dub catalog" });
+        });
+        selected = pickFloxSearchResult(cards, clean) || cards[0] || null;
+      }
+    } catch {}
+  }
+
+  if (!selected) return null;
+  const slug = String(selected.slug || selected.anime_slug || selected.id || "").trim();
+  if (!slug) return null;
+
+  let html = "";
+  const detailsUrl = selected.detailsUrl ||
+    `https://floxanimeindia.in.net/anime.php?slug=${encodeURIComponent(slug)}`;
+  try {
+    const detailsRes = await fetch(detailsUrl, {
+      headers: { "User-Agent": "Mozilla/5.0", "Accept": "text/html,application/xhtml+xml" },
+      signal: AbortSignal.timeout(5000)
+    });
+    if (detailsRes.ok) html = await detailsRes.text();
+  } catch {}
+
+  const epMatches = [...html.matchAll(/(?:watch\.php\?[^"'\\s]*?(?:anime|slug)=[^"'\\s&]+&ep=|\/episode\/)[^"'\\s]*?(\d+)(?:\/|["'&\s])/gi)]
+    .map(m => Number(m[1])).filter(n => Number.isInteger(n) && n > 0);
+  const explicitEpisodes = [...html.matchAll(/(?:episode|ep)[-_ ]?(?:number|no)?["'\s:=]+(\d+)/gi)]
+    .map(m => Number(m[1])).filter(n => Number.isInteger(n) && n > 0);
+  const episodeCount = Number(selected.episode_count || selected.episodes_count || selected.total_episodes || selected.episodes || 0);
+  const epList = [...new Set([...epMatches, ...explicitEpisodes])].sort((a, b) => a - b);
+  if (epList.length === 0 && episodeCount > 0 && episodeCount <= 300) {
+    for (let n = 1; n <= episodeCount; n++) epList.push(n);
+  }
+  if (epList.length === 0) return null;
+
+  return {
+    found: true,
+    slug,
+    title: selected.title || selected.name || clean,
+    mirror: "floxanimeindia.in.net",
+    seasons: [1],
+    totalEpisodes: epList.length,
+    episodesBySeason: { 1: epList },
+    catalogLanguage: "Hindi Dub"
+  };
 }
 
 async function discoverWatchAniDub(query) {
@@ -435,5 +523,8 @@ module.exports = {
   discoverWatchAniDub,
   discoverAnimeCenter,
   discoverFloxAnime,
-  discoverAllAbyssAnimeNames
+  discoverAllAbyssAnimeNames,
+  normalizeFloxTitle,
+  pickFloxSearchResult,
+  unwrapFloxSearchResults
 };
