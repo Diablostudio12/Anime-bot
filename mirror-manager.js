@@ -494,7 +494,7 @@ async function extractFloxAnime(slug, season, episode) {
   let selected = null;
 
   try {
-    const sRes = await request(\`https://floxanimeindia.in.net/api/search.php?q=\${encodeURIComponent(query)}\`, {
+    const sRes = await request(`https://floxanimeindia.in.net/api/search.php?q=${encodeURIComponent(query)}`, {
       method: "GET",
       headers: { "User-Agent": "Mozilla/5.0", "Accept": "application/json,text/html;q=0.9,*/*;q=0.8" },
       signal: AbortSignal.timeout(4500)
@@ -515,7 +515,7 @@ async function extractFloxAnime(slug, season, episode) {
 
   // Public Hindi-Dub catalog fallback used by the current site UI.
   if (!selected) {
-    const catalogUrl = \`https://floxanimeindia.in.net/search.php?lang=Hindi+Dub&q=\${encodeURIComponent(query)}\`;
+    const catalogUrl = `https://floxanimeindia.in.net/search.php?lang=Hindi+Dub&q=${encodeURIComponent(query)}`;
     const res = await request(catalogUrl, {
       method: "GET",
       headers: { "User-Agent": "Mozilla/5.0", "Accept": "text/html,application/xhtml+xml" },
@@ -523,7 +523,7 @@ async function extractFloxAnime(slug, season, episode) {
     });
     if (res.statusCode === 403) throw new Error("ACCESS_BLOCKED: Flox Hindi-Dub catalog HTTP 403");
     if (res.statusCode === 429) throw new Error("RATE_LIMITED: Flox Hindi-Dub catalog HTTP 429");
-    if (res.statusCode !== 200) throw new Error(\`Flox catalog HTTP \${res.statusCode}\`);
+    if (res.statusCode !== 200) throw new Error(`Flox catalog HTTP ${res.statusCode}`);
     const html = await res.body.text();
     const $ = cheerio.load(html);
     const cards = [];
@@ -549,7 +549,7 @@ async function extractFloxAnime(slug, season, episode) {
   const targetSlug = String(selected.slug || selected.anime_slug || selected.id || "").trim();
   if (!targetSlug) throw new Error("PARSER_ERROR: Flox search item missing slug");
 
-  const watchUrl = \`https://floxanimeindia.in.net/watch.php?anime=\${encodeURIComponent(targetSlug)}&ep=\${Number(episode)}\`;
+  const watchUrl = `https://floxanimeindia.in.net/watch.php?anime=${encodeURIComponent(targetSlug)}&ep=${Number(episode)}`;
   const wRes = await request(watchUrl, {
     method: "GET",
     headers: { "User-Agent": "Mozilla/5.0", "Accept": "text/html,application/xhtml+xml", "Referer": "https://floxanimeindia.in.net/" },
@@ -557,7 +557,7 @@ async function extractFloxAnime(slug, season, episode) {
   });
   if (wRes.statusCode === 403) throw new Error("ACCESS_BLOCKED: Flox episode page HTTP 403");
   if (wRes.statusCode === 429) throw new Error("RATE_LIMITED: Flox episode page HTTP 429");
-  if (wRes.statusCode !== 200) throw new Error(\`Flox episode page HTTP \${wRes.statusCode}\`);
+  if (wRes.statusCode !== 200) throw new Error(`Flox episode page HTTP ${wRes.statusCode}`);
   const html = await wRes.body.text();
   const $ = cheerio.load(html);
 
