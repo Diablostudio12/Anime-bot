@@ -36,6 +36,9 @@ function runWithSourceLimit(host, task) {
     const start = () => {
       if (sourceCooldown(key)) {
         resolve({ skipped: true });
+        const next = state.queue.shift();
+        if (next) queueMicrotask(next);
+        else if (state.active === 0) sourceSlots.delete(key);
         return;
       }
       state.active++;
