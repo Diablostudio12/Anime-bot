@@ -17,6 +17,31 @@ const globalDispatcher = new Agent({
 });
 setGlobalDispatcher(globalDispatcher);
 
+// Per-host cooldown after an explicit 403/429. Never hammer a source that has denied or throttled requests.
+const sourceCooldownUntil = new Map();
+const SOURCE_BLOCK_COOLDOWN_MS = 10 * 60 * 1000;
+const SOURCE_RATE_COOLDOWN_MS = 5 * 60 * 1000;
+
+function sourceCooldown(host) {
+  const until = sourceCooldownUntil.get(String(host).toLowerCase()) || 0;
+  if (until <= Date.now()) {
+    sourceCooldownUntil.delete(String(host).toLowerCase());
+    return null;
+  }
+  return until;
+}
+
+function classifySourceError(error) {
+  const message = String(error?.message || error || "Request failed");
+  const status = Number(message.match(/(?:HTTP|status)\s*(\d{3})/i)?.[1] || 0);
+  if (/ACCESS_BLOCKED|\b403\b|forbidden/i.test(message)) return { outcome: "ACCESS_BLOCKED", cooldown: SOURCE_BLOCK_COOLDOWN_MS };
+  if (/RATE_LIMITED|\b429\b|rate.limit/i.test(message)) return { outcome: "RATE_LIMITED", cooldown: SOURCE_RATE_COOLDOWN_MS };
+  if (status === 404 || /NO_MATCH|not found|no playable|no playback source|episode not found/i.test(message)) return { outcome: "NO_MATCH", cooldown: 0 };
+  if (/timeout|abort|timed out/i.test(message)) return { outcome: "TIMEOUT", cooldown: 0 };
+  if (status >= 500) return { outcome: "UPSTREAM_ERROR", cooldown: 0 };
+  return { outcome: "ERROR", cooldown: 0 };
+}
+
 const MIRROR_DOMAINS = [
   { name: "animesalt.cx", origin: "https://animesalt.cx", type: "torofilm" },
   { name: "animesalttv.to", origin: "https://animesalttv.to", type: "torofilm-abyss" },
@@ -695,15 +720,20 @@ async function fetchEpisodeLinksFromAllMirrors(slug, season, episode) {
     ["floxanimeindia.in.net", () => extractFloxAnime(cleanSlug, sNum, eNum)]
   ];
   const settled = await Promise.allSettled(tasks.map(async ([source, run]) => {
+    const coolingUntil = sourceCooldown(source);
+    if (coolingUntil) {
+      return { source, outcome: "COOLDOWN_SKIP", requestMade: false, linkCount: 0,
+        error: "Skipped request: source cooldown active after HTTP 403/429" };
+    }
     try {
       const value = await run();
       return { source, outcome: value && (value.links || []).length ? "FOUND" : "EMPTY",
-        linkCount: (value && value.links || []).length, value };
+        requestMade: true, linkCount: (value && value.links || []).length, value };
     } catch (error) {
-      return { source, outcome: /(?:^|\D)403(?:\D|$)|forbidden|access.blocked/i.test(String(error.message))
-          ? "ACCESS_BLOCKED" : /(?:^|\D)429(?:\D|$)|rate.limit/i.test(String(error.message))
-          ? "RATE_LIMITED" : "ERROR",
-        linkCount: 0, error: String(error.message || "Request failed").slice(0, 160) };
+      const classified = classifySourceError(error);
+      if (classified.cooldown) sourceCooldownUntil.set(String(source).toLowerCase(), Date.now() + classified.cooldown);
+      return { source, outcome: classified.outcome, requestMade: true, linkCount: 0,
+        error: String(error.message || "Request failed").slice(0, 180) };
     }
   }));
   const links = [];
@@ -713,7 +743,7 @@ async function fetchEpisodeLinksFromAllMirrors(slug, season, episode) {
     if (result.status !== "fulfilled") continue;
     const attempt = result.value;
     sourceSearches.push({ source: attempt.source, outcome: attempt.outcome, linkCount: attempt.linkCount,
-      ...(attempt.error ? { error: attempt.error } : {}) });
+      requestMade: attempt.requestMade !== false, ...(attempt.error ? { error: attempt.error } : {}) });
     const value = attempt.value;
     if (!value) continue;
     if (value.title && !title) title = value.title;
