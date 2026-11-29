@@ -712,23 +712,32 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
     "https://animesalttv.to",
     "https://animesalt.at"
   ];
+  const sourceSearches = candidateMirrors.map(url => ({ source: new URL(url).hostname, phase: "season-probe", outcome: "PENDING", statusCode: null }));
 
   let activeMirror = "https://animesalt.cx";
   try {
-    const probePromises = candidateMirrors.map(mirror =>
-      fetch(`${mirror}/episode/${slug}-${season}x1/`, {
+    const probePromises = candidateMirrors.map(mirror => {
+      const source = new URL(mirror).hostname;
+      const record = sourceSearches.find(item => item.source === source);
+      return fetch(`${mirror}/episode/${slug}-${season}x1/`, {
         headers: { "User-Agent": "Mozilla/5.0" },
         signal: AbortSignal.timeout(3500)
       }).then(res => {
+        record.statusCode = res.status;
+        record.outcome = res.ok ? "FOUND" : res.status === 404 ? "EMPTY" :
+          res.status === 403 ? "ACCESS_BLOCKED" : res.status === 429 ? "RATE_LIMITED" : "ERROR";
         if (res.ok) return mirror;
-        throw new Error("404");
-      })
-    );
+        throw new Error(String(res.status));
+      }).catch(error => {
+        if (record.outcome === "PENDING") record.outcome = /timeout|abort/i.test(String(error.message)) ? "TIMEOUT" : "ERROR";
+        throw error;
+      });
+    });
     activeMirror = await Promise.any(probePromises);
     console.log(`🎯 Season ${season} discovered in parallel race on active mirror: ${activeMirror}`);
   } catch {
     console.log(`⚠️ Season ${season} Episode 1 returned 404 across candidate mirrors. Skipping.`);
-    return [];
+    const empty = []; empty.sourceSearches = sourceSearches; return empty;
   }
 
   // 2. 10x Turbo Batch Discovery (Concurrent batches of 6 episodes, 0 artificial delay)
@@ -782,11 +791,14 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
     }
   }
 
-  return [...episodes.entries()].sort((a, b) => a[0] - b[0]);
+  const result = [...episodes.entries()].sort((a, b) => a[0] - b[0]);
+  result.sourceSearches = sourceSearches;
+  return result;
 }
 
 async function collectBulkLinks(sorted, language = "All") {
   const results = [];
+  const sourceStats = new Map();
   const items = sorted.slice(0, 30);
   const wanted = String(language || "All").toLowerCase();
   const BATCH_SIZE = 2;
@@ -794,31 +806,40 @@ async function collectBulkLinks(sorted, language = "All") {
     const chunk = items.slice(i, i + BATCH_SIZE);
     const chunkResults = await Promise.allSettled(chunk.map(async ([episode, episodeUrl]) => {
       const match = String(episodeUrl).match(/\/episode\/([^/]+)-(\d+)x(\d+)\/?$/i);
-      if (!match) return { episode, episodeUrl, title: "Episode " + episode, selected: [] };
+      if (!match) return { episode, episodeUrl, title: "Episode " + episode, selected: [], sourceSearches: [] };
       const found = await fetchEpisodeLinksFromAllMirrors(match[1], Number(match[2]), Number(match[3]));
-      const selected = (found.links || []).filter(link =>
-        wanted === "all" || link.linkType === "DEFAULT" || String(link.language).toLowerCase() === wanted
-      );
-      return { episode, episodeUrl, title: found.title || ("Episode " + episode), selected };
+      const selected = (found.links || []).filter(link => wanted === "all" || link.linkType === "DEFAULT" || String(link.language).toLowerCase() === wanted);
+      return { episode, episodeUrl, title: found.title || ("Episode " + episode), selected, sourceSearches: found.sourceSearches || [] };
     }));
     for (const result of chunkResults) {
       if (result.status !== "fulfilled") continue;
-      const { episode, episodeUrl, title, selected } = result.value;
+      const { episode, episodeUrl, title, selected, sourceSearches } = result.value;
+      for (const attempt of sourceSearches) {
+        const key = attempt.source;
+        if (!sourceStats.has(key)) sourceStats.set(key, { source: key, attempts: 0, found: 0, empty: 0, errors: 0, blocked: 0, rateLimited: 0, links: 0 });
+        const stat = sourceStats.get(key); stat.attempts++;
+        if (attempt.outcome === "FOUND") stat.found++;
+        else if (attempt.outcome === "EMPTY") stat.empty++;
+        else if (attempt.outcome === "ACCESS_BLOCKED") stat.blocked++;
+        else if (attempt.outcome === "RATE_LIMITED") stat.rateLimited++;
+        else stat.errors++;
+        stat.links += Number(attempt.linkCount || 0);
+      }
       if (selected.length) {
         for (const item of selected) results.push({
-          episode, episodeUrl, title, language: item.language || "Unknown",
-          playerUrl: item.playerUrl, linkType: item.linkType || (item.isAbyss ? "ABYSS" : "DEFAULT"),
-          sourceMirror: item.sourceMirror || "", status: "SUCCESS", error: ""
+          episode, episodeUrl, title, language: item.language || "Unknown", playerUrl: item.playerUrl,
+          linkType: item.linkType || (item.isAbyss ? "ABYSS" : "DEFAULT"), sourceMirror: item.sourceMirror || "",
+          status: "SUCCESS", error: ""
         });
-      } else {
-        results.push({ episode, episodeUrl, title, language, playerUrl: "", linkType: "UNKNOWN",
-          sourceMirror: "", status: "NOT_AVAILABLE", error: "No matching language/server link found" });
-      }
+      } else results.push({ episode, episodeUrl, title, language, playerUrl: "", linkType: "UNKNOWN",
+        sourceMirror: "", status: "NOT_AVAILABLE", error: "No matching language/server link found" });
     }
     if (i + BATCH_SIZE < items.length) await new Promise(resolve => setTimeout(resolve, 250));
   }
+  results.sourceSearches = [...sourceStats.values()].sort((x, y) => x.source.localeCompare(y.source));
   return results;
 }
+
 function parseSeasonRange(input) {
   const text = String(input).trim();
   // Single season: 2
@@ -1224,12 +1245,13 @@ async function processSeasonJob(ctx, job) {
       const sorted = await discoverSeasonEpisodes(slug, season, new Map());
       if (!sorted.length) {
         job.results = job.results.filter(r => r.season !== season);
-        job.results.push({ season, status: "SKIPPED", episodes: 0, links: 0, at: nowIso() });
+        job.results.push({ season, status: "SKIPPED", episodes: 0, links: 0, sourceSearches: sorted.sourceSearches || [], at: nowIso() });
         updateJob(job, { message: `Season ${season}: no episodes discovered` });
         await editProgress(ctx, job, `⚠️ Season ${season}: Empty`);
         continue;
       }
       const rows = await collectBulkLinks(sorted, job.language);
+      const sourceSearches = [...(sorted.sourceSearches || []), ...(rows.sourceSearches || [])];
       const limited = rows.some(r => r.status === "RATE_LIMITED");
       const csvEscape = value => `"${String(value ?? "").replace(/"/g, '""')}"`;
       const csv = [["Season", "Episode", "Language", "Player URL", "Status", "Error"],
@@ -1250,7 +1272,7 @@ async function processSeasonJob(ctx, job) {
         "Multi-language and all default-server links");
       job.results = job.results.filter(r => r.season !== season);
       job.results.push({ season, status: limited ? "RATE_LIMITED" : "SUCCESS", episodes: sorted.length,
-        links: rows.filter(r => r.status === "SUCCESS").length, filename, at: nowIso() });
+        links: rows.filter(r => r.status === "SUCCESS").length, filename, sourceSearches, at: nowIso() });
       updateJob(job, { message: `Season ${season} CSV uploaded` });
       await editProgress(ctx, job, limited ? `🛑 Season ${season}: Rate limited` : `✅ Season ${season}: Sent`);
       if (limited) { stoppedByLimit = true; break; }
@@ -1280,10 +1302,24 @@ async function processSeasonJob(ctx, job) {
   const status = job.cancelRequested ? "CANCELLED" : stoppedByAccess ? "ACCESS_BLOCKED" : stoppedByLimit ? "RATE_LIMITED" :
     done && counts.failed === 0 && counts.skipped === 0 ? "COMPLETED" : "PARTIAL";
   updateJob(job, { status, counts, finishedAt: nowIso(), message: `${job.results.length}/${job.seasons.length} processed` });
-  await safeReply(ctx, `📊 RYVAN Multi-Season Final Report\n🆔 ${job.id}\n🎬 ${job.anime} | ${job.language}\n` +
+  const sourceCounts = new Map();
+  for (const seasonRecord of job.results) for (const src of seasonRecord.sourceSearches || []) {
+    const name = src.source || "Unknown source";
+    if (!sourceCounts.has(name)) sourceCounts.set(name, { found: 0, empty: 0, probed: 0, error: 0, blocked: 0, limited: 0, checks: 0, links: 0 });
+    const stat = sourceCounts.get(name); stat.checks++;
+    if (src.attempts !== undefined) { stat.checks += Number(src.attempts) - 1; stat.found += Number(src.found || 0); stat.empty += Number(src.empty || 0); stat.error += Number(src.errors || 0); stat.blocked += Number(src.blocked || 0); stat.limited += Number(src.rateLimited || 0); stat.links += Number(src.links || 0); }
+    else if (src.outcome === "FOUND") stat.found++; else if (src.outcome === "NO_SEASON_MATCH" || src.outcome === "EMPTY") stat.empty++; else if (src.outcome === "PROBED") stat.probed++; else if (src.outcome === "ACCESS_BLOCKED") stat.blocked++; else if (src.outcome === "RATE_LIMITED") stat.limited++; else if (src.outcome !== "PROBED") stat.error++;
+  }
+  const sourceLines = [...sourceCounts.entries()].sort(([x], [y]) => x.localeCompare(y)).map(([name, stat]) => {
+    const outcome = stat.found ? "FOUND" : stat.blocked ? "BLOCKED" : stat.limited ? "RATE LIMITED" : stat.error && !stat.empty ? "ERROR" : stat.empty ? "NO MATCH" : "CHECKED";
+    return `• ${name}: ${outcome} (${stat.checks} checks${stat.links ? `, ${stat.links} links` : ""})`;
+  });
+  const sourceDetail = sourceLines.length ? `\n\n🔎 Search Sources (actual bot requests)\n${sourceLines.join("\n")}` : "\n\n🔎 Search Sources: no source records";
+  const report = `📊 RYVAN Multi-Season Final Report\n🆔 ${job.id}\n🎬 ${job.anime} | ${job.language}\n` +
     `✅ Successful seasons: ${counts.success}\n⚠️ Empty/skipped seasons: ${counts.skipped}\n` +
     `❌ Failed seasons: ${counts.failed}\n🛑 Rate-limited seasons: ${counts.rateLimited}\n🚫 Access-blocked seasons: ${counts.blocked}\n` +
-    `📺 Processed: ${job.results.length}/${job.seasons.length}\nStatus: ${status}`);
+    `📺 Processed: ${job.results.length}/${job.seasons.length}\nStatus: ${status}` + sourceDetail;
+  await safeReply(ctx, report.slice(0, 3900));
 }
 async function drainQueue(ctx) {
   if (queueRunning) return;
