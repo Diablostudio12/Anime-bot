@@ -712,6 +712,7 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
     "https://animesalttv.to",
     "https://animesalt.at"
   ];
+  const sourceSearches = candidateMirrors.map(url => ({ source: new URL(url).hostname, phase: "season-probe", outcome: "PROBED" }));
 
   let activeMirror = "https://animesalt.cx";
   try {
@@ -725,10 +726,11 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
       })
     );
     activeMirror = await Promise.any(probePromises);
+    sourceSearches.find(item => item.source === new URL(activeMirror).hostname).outcome = "FOUND";
     console.log(`🎯 Season ${season} discovered in parallel race on active mirror: ${activeMirror}`);
   } catch {
     console.log(`⚠️ Season ${season} Episode 1 returned 404 across candidate mirrors. Skipping.`);
-    return [];
+    const empty = []; empty.sourceSearches = sourceSearches.map(item => ({ ...item, outcome: "NO_SEASON_MATCH" })); return empty;
   }
 
   // 2. 10x Turbo Batch Discovery (Concurrent batches of 6 episodes, 0 artificial delay)
@@ -782,7 +784,9 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
     }
   }
 
-  return [...episodes.entries()].sort((a, b) => a[0] - b[0]);
+  const result = [...episodes.entries()].sort((a, b) => a[0] - b[0]);
+  result.sourceSearches = sourceSearches;
+  return result;
 }
 
 async function collectBulkLinks(sorted, language = "All") {
@@ -1232,12 +1236,13 @@ async function processSeasonJob(ctx, job) {
       const sorted = await discoverSeasonEpisodes(slug, season, new Map());
       if (!sorted.length) {
         job.results = job.results.filter(r => r.season !== season);
-        job.results.push({ season, status: "SKIPPED", episodes: 0, links: 0, at: nowIso() });
+        job.results.push({ season, status: "SKIPPED", episodes: 0, links: 0, sourceSearches: sorted.sourceSearches || [], at: nowIso() });
         updateJob(job, { message: `Season ${season}: no episodes discovered` });
         await editProgress(ctx, job, `⚠️ Season ${season}: Empty`);
         continue;
       }
       const rows = await collectBulkLinks(sorted, job.language);
+      const sourceSearches = [...(sorted.sourceSearches || []), ...(rows.sourceSearches || [])];
       const limited = rows.some(r => r.status === "RATE_LIMITED");
       const csvEscape = value => `"${String(value ?? "").replace(/"/g, '""')}"`;
       const csv = [["Season", "Episode", "Language", "Player URL", "Status", "Error"],
@@ -1258,7 +1263,7 @@ async function processSeasonJob(ctx, job) {
         "Multi-language and all default-server links");
       job.results = job.results.filter(r => r.season !== season);
       job.results.push({ season, status: limited ? "RATE_LIMITED" : "SUCCESS", episodes: sorted.length,
-        links: rows.filter(r => r.status === "SUCCESS").length, filename, at: nowIso() });
+        links: rows.filter(r => r.status === "SUCCESS").length, filename, sourceSearches, at: nowIso() });
       updateJob(job, { message: `Season ${season} CSV uploaded` });
       await editProgress(ctx, job, limited ? `🛑 Season ${season}: Rate limited` : `✅ Season ${season}: Sent`);
       if (limited) { stoppedByLimit = true; break; }
@@ -1288,10 +1293,24 @@ async function processSeasonJob(ctx, job) {
   const status = job.cancelRequested ? "CANCELLED" : stoppedByAccess ? "ACCESS_BLOCKED" : stoppedByLimit ? "RATE_LIMITED" :
     done && counts.failed === 0 && counts.skipped === 0 ? "COMPLETED" : "PARTIAL";
   updateJob(job, { status, counts, finishedAt: nowIso(), message: `${job.results.length}/${job.seasons.length} processed` });
-  await safeReply(ctx, `📊 RYVAN Multi-Season Final Report\n🆔 ${job.id}\n🎬 ${job.anime} | ${job.language}\n` +
-    `✅ Successful seasons: ${counts.success}\n⚠️ Empty/skipped seasons: ${counts.skipped}\n` +
-    `❌ Failed seasons: ${counts.failed}\n🛑 Rate-limited seasons: ${counts.rateLimited}\n🚫 Access-blocked seasons: ${counts.blocked}\n` +
-    `📺 Processed: ${job.results.length}/${job.seasons.length}\nStatus: ${status}`);
+  const sourceCounts = new Map();
+  for (const seasonRecord of job.results) for (const src of seasonRecord.sourceSearches || []) {
+    const name = src.source || "Unknown source";
+    if (!sourceCounts.has(name)) sourceCounts.set(name, { found: 0, empty: 0, error: 0, blocked: 0, limited: 0, checks: 0, links: 0 });
+    const stat = sourceCounts.get(name); stat.checks++;
+    if (src.attempts !== undefined) { stat.checks += Number(src.attempts) - 1; stat.found += Number(src.found || 0); stat.empty += Number(src.empty || 0); stat.error += Number(src.errors || 0); stat.blocked += Number(src.blocked || 0); stat.limited += Number(src.rateLimited || 0); stat.links += Number(src.links || 0); }
+    else if (src.outcome === "FOUND") stat.found++; else if (src.outcome === "NO_SEASON_MATCH" || src.outcome === "EMPTY") stat.empty++; else if (src.outcome === "ACCESS_BLOCKED") stat.blocked++; else if (src.outcome === "RATE_LIMITED") stat.limited++; else if (src.outcome !== "PROBED") stat.error++;
+  }
+  const sourceLines = [...sourceCounts.entries()].sort(([x], [y]) => x.localeCompare(y)).map(([name, stat]) => {
+    const outcome = stat.found ? "FOUND" : stat.blocked ? "BLOCKED" : stat.limited ? "RATE LIMITED" : stat.error && !stat.empty ? "ERROR" : "NO MATCH";
+    return `• ${name}: ${outcome} (${stat.checks} checks${stat.links ? `, ${stat.links} links` : ""})`;
+  });
+  const sourceDetail = sourceLines.length ? `\\n\\n🔎 Search Sources (actual bot requests)\\n${sourceLines.join("\\n")}` : "\\n\\n🔎 Search Sources: no source records";
+  const report = `📊 RYVAN Multi-Season Final Report\\n🆔 ${job.id}\\n🎬 ${job.anime} | ${job.language}\\n` +
+    `✅ Successful seasons: ${counts.success}\\n⚠️ Empty/skipped seasons: ${counts.skipped}\\n` +
+    `❌ Failed seasons: ${counts.failed}\\n🛑 Rate-limited seasons: ${counts.rateLimited}\\n🚫 Access-blocked seasons: ${counts.blocked}\\n` +
+    `📺 Processed: ${job.results.length}/${job.seasons.length}\\nStatus: ${status}` + sourceDetail;
+  await safeReply(ctx, report.slice(0, 3900));
 }
 async function drainQueue(ctx) {
   if (queueRunning) return;
