@@ -787,39 +787,47 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
 
 async function collectBulkLinks(sorted, language = "All") {
   const results = [];
+  const sourceStats = new Map();
   const items = sorted.slice(0, 30);
   const wanted = String(language || "All").toLowerCase();
   const BATCH_SIZE = 2;
   for (let i = 0; i < items.length; i += BATCH_SIZE) {
     const chunk = items.slice(i, i + BATCH_SIZE);
     const chunkResults = await Promise.allSettled(chunk.map(async ([episode, episodeUrl]) => {
-      const match = String(episodeUrl).match(/\/episode\/([^/]+)-(\d+)x(\d+)\/?$/i);
-      if (!match) return { episode, episodeUrl, title: "Episode " + episode, selected: [] };
+      const match = String(episodeUrl).match(/\\/episode\\/([^/]+)-(\\d+)x(\\d+)\\/?$/i);
+      if (!match) return { episode, episodeUrl, title: "Episode " + episode, selected: [], sourceSearches: [] };
       const found = await fetchEpisodeLinksFromAllMirrors(match[1], Number(match[2]), Number(match[3]));
-      const selected = (found.links || []).filter(link =>
-        wanted === "all" || link.linkType === "DEFAULT" || String(link.language).toLowerCase() === wanted
-      );
-      return { episode, episodeUrl, title: found.title || ("Episode " + episode), selected };
+      const selected = (found.links || []).filter(link => wanted === "all" || link.linkType === "DEFAULT" || String(link.language).toLowerCase() === wanted);
+      return { episode, episodeUrl, title: found.title || ("Episode " + episode), selected, sourceSearches: found.sourceSearches || [] };
     }));
     for (const result of chunkResults) {
       if (result.status !== "fulfilled") continue;
-      const { episode, episodeUrl, title, selected } = result.value;
+      const { episode, episodeUrl, title, selected, sourceSearches } = result.value;
+      for (const attempt of sourceSearches) {
+        const key = attempt.source;
+        if (!sourceStats.has(key)) sourceStats.set(key, { source: key, attempts: 0, found: 0, empty: 0, errors: 0, blocked: 0, rateLimited: 0, links: 0 });
+        const stat = sourceStats.get(key); stat.attempts++;
+        if (attempt.outcome === "FOUND") stat.found++;
+        else if (attempt.outcome === "EMPTY") stat.empty++;
+        else if (attempt.outcome === "ACCESS_BLOCKED") stat.blocked++;
+        else if (attempt.outcome === "RATE_LIMITED") stat.rateLimited++;
+        else stat.errors++;
+        stat.links += Number(attempt.linkCount || 0);
+      }
       if (selected.length) {
         for (const item of selected) results.push({
-          episode, episodeUrl, title, language: item.language || "Unknown",
-          playerUrl: item.playerUrl, linkType: item.linkType || (item.isAbyss ? "ABYSS" : "DEFAULT"),
-          sourceMirror: item.sourceMirror || "", status: "SUCCESS", error: ""
+          episode, episodeUrl, title, language: item.language || "Unknown", playerUrl: item.playerUrl,
+          linkType: item.linkType || (item.isAbyss ? "ABYSS" : "DEFAULT"), sourceMirror: item.sourceMirror || "",
+          status: "SUCCESS", error: ""
         });
-      } else {
-        results.push({ episode, episodeUrl, title, language, playerUrl: "", linkType: "UNKNOWN",
-          sourceMirror: "", status: "NOT_AVAILABLE", error: "No matching language/server link found" });
-      }
+      } else results.push({ episode, episodeUrl, title, language, playerUrl: "", linkType: "UNKNOWN",
+        sourceMirror: "", status: "NOT_AVAILABLE", error: "No matching language/server link found" });
     }
     if (i + BATCH_SIZE < items.length) await new Promise(resolve => setTimeout(resolve, 250));
   }
+  results.sourceSearches = [...sourceStats.values()].sort((x, y) => x.source.localeCompare(y.source));
   return results;
-}
-function parseSeasonRange(input) {
+}function parseSeasonRange(input) {
   const text = String(input).trim();
   // Single season: 2
   if (/^\d+$/.test(text)) {
