@@ -603,7 +603,11 @@ async function fetchEpisodeLinksFromAllMirrors(slug, season, episode) {
     ["animesalt.at", () => extractAt(cleanSlug, sNum, eNum)],
     ["animesalt.me", () => extractMe(cleanSlug, sNum, eNum)],
     ...["animesalt.cx", "animesalttv.to", "animesalt.at", "animesalt.me"].map(host =>
-      [host, () => extractDefaultServersFromEpisodePage(cleanSlug, sNum, eNum, host)])
+      [host, () => extractDefaultServersFromEpisodePage(cleanSlug, sNum, eNum, host)]),
+    ["anime-stream-x.vercel.app", () => extractAnimStreamX(cleanSlug, sNum, eNum)],
+    ["animecenter.pages.dev", () => extractAnimeCenter(cleanSlug, sNum, eNum)],
+    ["watchanidub.blogspot.com", () => extractWatchAniDub(cleanSlug, sNum, eNum)],
+    ["floxanimeindia.in.net", () => extractFloxAnime(cleanSlug, sNum, eNum)]
   ];
   const settled = await Promise.allSettled(tasks.map(async ([source, run]) => {
     try {

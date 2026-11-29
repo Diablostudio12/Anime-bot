@@ -736,8 +736,44 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
     activeMirror = await Promise.any(probePromises);
     console.log(`🎯 Season ${season} discovered in parallel race on active mirror: ${activeMirror}`);
   } catch {
-    console.log(`⚠️ Season ${season} Episode 1 returned 404 across candidate mirrors. Skipping.`);
-    const empty = []; empty.sourceSearches = sourceSearches; return empty;
+    console.log(`⚠️ AnimeSalt season probe missed S${season}; checking all configured source sites.`);
+    try {
+      const firstEpisode = await fetchEpisodeLinksFromAllMirrors(slug, season, 1);
+      sourceSearches.push(...(firstEpisode.sourceSearches || []));
+      if (!firstEpisode.success) {
+        const empty = []; empty.sourceSearches = sourceSearches; return empty;
+      }
+      episodes.set(1, `https://animesalt.cx/episode/${slug}-${season}x1/`);
+
+      // AnimeSalt doesn't host this title. Discover episode availability from the other configured source adapters.
+      const SOURCE_DISCOVERY_BATCH = 2;
+      let consecutiveEmptyBatches = 0;
+      for (let firstEp = 2; firstEp <= MAX_EPISODES; firstEp += SOURCE_DISCOVERY_BATCH) {
+        const epBatch = Array.from({ length: SOURCE_DISCOVERY_BATCH }, (_, idx) => firstEp + idx)
+          .filter(ep => ep <= MAX_EPISODES);
+        const checks = await Promise.allSettled(epBatch.map(async ep => {
+          const found = await fetchEpisodeLinksFromAllMirrors(slug, season, ep);
+          sourceSearches.push(...(found.sourceSearches || []));
+          return { ep, success: found.success };
+        }));
+        let hits = 0;
+        for (const check of checks) {
+          if (check.status === "fulfilled" && check.value.success) {
+            episodes.set(check.value.ep, `https://animesalt.cx/episode/${slug}-${season}x${check.value.ep}/`);
+            hits++;
+          }
+        }
+        if (hits === 0) consecutiveEmptyBatches++;
+        else consecutiveEmptyBatches = 0;
+        if (consecutiveEmptyBatches >= 1 && episodes.size > 0) break;
+      }
+      const discovered = [...episodes.entries()].sort((a, b) => a[0] - b[0]);
+      discovered.sourceSearches = sourceSearches;
+      return discovered;
+    } catch (fallbackError) {
+      console.warn(`⚠️ Multi-source season discovery error: ${fallbackError.message}`);
+      const empty = []; empty.sourceSearches = sourceSearches; return empty;
+    }
   }
 
   // 2. 10x Turbo Batch Discovery (Concurrent batches of 6 episodes, 0 artificial delay)
