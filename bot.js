@@ -1296,13 +1296,13 @@ async function processSeasonJob(ctx, job) {
   const sourceCounts = new Map();
   for (const seasonRecord of job.results) for (const src of seasonRecord.sourceSearches || []) {
     const name = src.source || "Unknown source";
-    if (!sourceCounts.has(name)) sourceCounts.set(name, { found: 0, empty: 0, error: 0, blocked: 0, limited: 0, checks: 0, links: 0 });
+    if (!sourceCounts.has(name)) sourceCounts.set(name, { found: 0, empty: 0, probed: 0, error: 0, blocked: 0, limited: 0, checks: 0, links: 0 });
     const stat = sourceCounts.get(name); stat.checks++;
     if (src.attempts !== undefined) { stat.checks += Number(src.attempts) - 1; stat.found += Number(src.found || 0); stat.empty += Number(src.empty || 0); stat.error += Number(src.errors || 0); stat.blocked += Number(src.blocked || 0); stat.limited += Number(src.rateLimited || 0); stat.links += Number(src.links || 0); }
-    else if (src.outcome === "FOUND") stat.found++; else if (src.outcome === "NO_SEASON_MATCH" || src.outcome === "EMPTY") stat.empty++; else if (src.outcome === "ACCESS_BLOCKED") stat.blocked++; else if (src.outcome === "RATE_LIMITED") stat.limited++; else if (src.outcome !== "PROBED") stat.error++;
+    else if (src.outcome === "FOUND") stat.found++; else if (src.outcome === "NO_SEASON_MATCH" || src.outcome === "EMPTY") stat.empty++; else if (src.outcome === "PROBED") stat.probed++; else if (src.outcome === "ACCESS_BLOCKED") stat.blocked++; else if (src.outcome === "RATE_LIMITED") stat.limited++; else if (src.outcome !== "PROBED") stat.error++;
   }
   const sourceLines = [...sourceCounts.entries()].sort(([x], [y]) => x.localeCompare(y)).map(([name, stat]) => {
-    const outcome = stat.found ? "FOUND" : stat.blocked ? "BLOCKED" : stat.limited ? "RATE LIMITED" : stat.error && !stat.empty ? "ERROR" : "NO MATCH";
+    const outcome = stat.found ? "FOUND" : stat.blocked ? "BLOCKED" : stat.limited ? "RATE LIMITED" : stat.error && !stat.empty ? "ERROR" : stat.empty ? "NO MATCH" : "CHECKED";
     return `• ${name}: ${outcome} (${stat.checks} checks${stat.links ? `, ${stat.links} links` : ""})`;
   });
   const sourceDetail = sourceLines.length ? `\\n\\n🔎 Search Sources (actual bot requests)\\n${sourceLines.join("\\n")}` : "\\n\\n🔎 Search Sources: no source records";
