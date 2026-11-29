@@ -510,7 +510,13 @@ async function extractFloxAnime(slug, season, episode) {
       throw new Error("RATE_LIMITED: Flox API HTTP 429");
     }
   } catch (error) {
-    if (/ACCESS_BLOCKED|RATE_LIMITED/.test(String(error.message))) throw error;
+    // A denial on the legacy JSON API does not prove the public catalog page
+    // is unavailable. Try that normal public page once; do not retry or
+    // disguise requests to the denied API route.
+    if (/RATE_LIMITED/.test(String(error.message))) throw error;
+    if (/ACCESS_BLOCKED/.test(String(error.message))) {
+      console.warn("[Flox] Legacy search API denied; trying public Hindi-Dub catalog page once.");
+    }
   }
 
   // Public Hindi-Dub catalog fallback used by the current site UI.
