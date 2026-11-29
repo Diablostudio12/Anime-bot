@@ -211,7 +211,7 @@ async function discoverFloxAnime(query) {
   let selected = null;
   // Legacy JSON endpoint, but match the requested title rather than blindly taking result[0].
   try {
-    const searchUrl = \`https://floxanimeindia.in.net/api/search.php?q=\${encodeURIComponent(clean)}\`;
+    const searchUrl = `https://floxanimeindia.in.net/api/search.php?q=${encodeURIComponent(clean)}`;
     const res = await fetch(searchUrl, {
       headers: { "User-Agent": "Mozilla/5.0", "Accept": "application/json,text/html;q=0.9,*/*;q=0.8" },
       signal: AbortSignal.timeout(4500)
@@ -228,7 +228,7 @@ async function discoverFloxAnime(query) {
   // when the old API endpoint is retired; this is a normal public page, not a proxy.
   if (!selected) {
     try {
-      const catalogUrl = \`https://floxanimeindia.in.net/search.php?lang=Hindi+Dub&q=\${encodeURIComponent(clean)}\`;
+      const catalogUrl = `https://floxanimeindia.in.net/search.php?lang=Hindi+Dub&q=${encodeURIComponent(clean)}`;
       const res = await fetch(catalogUrl, {
         headers: { "User-Agent": "Mozilla/5.0", "Accept": "text/html,application/xhtml+xml" },
         signal: AbortSignal.timeout(5000)
@@ -261,7 +261,7 @@ async function discoverFloxAnime(query) {
 
   let html = "";
   const detailsUrl = selected.detailsUrl ||
-    \`https://floxanimeindia.in.net/anime.php?slug=\${encodeURIComponent(slug)}\`;
+    `https://floxanimeindia.in.net/anime.php?slug=${encodeURIComponent(slug)}`;
   try {
     const detailsRes = await fetch(detailsUrl, {
       headers: { "User-Agent": "Mozilla/5.0", "Accept": "text/html,application/xhtml+xml" },
