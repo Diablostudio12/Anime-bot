@@ -530,7 +530,7 @@ async function extractFloxAnime(slug, season, episode) {
       headers: { "User-Agent": "Mozilla/5.0", "Accept": "text/html,application/xhtml+xml" },
       signal: AbortSignal.timeout(5000)
     });
-    if (res.statusCode === 403) { const ray = res.headers["cf-ray"] ? `; CF-Ray ${res.headers["cf-ray"]}` : ""; console.warn(`[Flox] Public Hindi-Dub catalog denied (HTTP 403${ray}).`); throw new Error(`ACCESS_BLOCKED: Flox public catalog HTTP 403${ray}`);
+    if (res.statusCode === 403) { const ray = res.headers["cf-ray"] ? `; CF-Ray ${res.headers["cf-ray"]}` : ""; console.warn(`[Flox] Public Hindi-Dub catalog denied (HTTP 403${ray}).`); throw new Error(`ACCESS_BLOCKED: Flox public catalog HTTP 403${ray}`); }
     if (res.statusCode === 429) throw new Error("RATE_LIMITED: Flox public catalog HTTP 429");
     if (res.statusCode !== 200) throw new Error(`Flox catalog HTTP ${res.statusCode}`);
     const html = await res.body.text();
