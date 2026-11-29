@@ -719,7 +719,8 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
   // an AnimeSalt probe for a title that was found elsewhere.
   if (episodes.size > 0) {
     const result = [...episodes.entries()].sort((a, b) => a[0] - b[0]);
-    result.sourceSearches = sourceSearches;
+    // No AnimeSalt probe ran on this path; don't report the initialized PENDING probes as requests.
+    result.sourceSearches = [];
     return result;
   }
 
