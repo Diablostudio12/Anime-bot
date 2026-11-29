@@ -521,14 +521,17 @@ async function extractFloxAnime(slug, season, episode) {
 
   // Public Hindi-Dub catalog fallback used by the current site UI.
   if (!selected) {
-    const catalogUrl = `https://floxanimeindia.in.net/search.php?lang=Hindi+Dub&q=${encodeURIComponent(query)}`;
+    // The site's verified public Hindi-Dub browse page accepts the language
+    // filter without a search query. The legacy q= route is the one returning
+    // 403 from our server, so use the public browse route and match locally.
+    const catalogUrl = "https://floxanimeindia.in.net/search.php?lang=Hindi+Dub";
     const res = await request(catalogUrl, {
       method: "GET",
       headers: { "User-Agent": "Mozilla/5.0", "Accept": "text/html,application/xhtml+xml" },
       signal: AbortSignal.timeout(5000)
     });
-    if (res.statusCode === 403) throw new Error("ACCESS_BLOCKED: Flox Hindi-Dub catalog HTTP 403");
-    if (res.statusCode === 429) throw new Error("RATE_LIMITED: Flox Hindi-Dub catalog HTTP 429");
+    if (res.statusCode === 403) { const ray = res.headers["cf-ray"] ? `; CF-Ray ${res.headers["cf-ray"]}` : ""; console.warn(`[Flox] Public Hindi-Dub catalog denied (HTTP 403${ray}).`); throw new Error(`ACCESS_BLOCKED: Flox public catalog HTTP 403${ray}`);
+    if (res.statusCode === 429) throw new Error("RATE_LIMITED: Flox public catalog HTTP 429");
     if (res.statusCode !== 200) throw new Error(`Flox catalog HTTP ${res.statusCode}`);
     const html = await res.body.text();
     const $ = cheerio.load(html);
@@ -540,7 +543,7 @@ async function extractFloxAnime(slug, season, episode) {
       if (!title || !href || !normalizeFloxTitle(title).includes(normalizeFloxTitle(query))) return;
       let url;
       try { url = new URL(href, catalogUrl); } catch { return; }
-      const itemSlug = url.searchParams.get("slug") || url.searchParams.get("anime") ||
+      const itemSlug = url.searchParams.get("slug") || url.searchParams.get("anime") || url.searchParams.get("id") || url.searchParams.get("anime_id") ||
         url.pathname.match(/\/(?:anime|series|title)\/([^/?#]+)/i)?.[1] ||
         url.pathname.match(/(?:^|\/)([a-z0-9-]+)\.php$/i)?.[1];
       if (!itemSlug) return;
@@ -548,7 +551,7 @@ async function extractFloxAnime(slug, season, episode) {
       const countMatch = cardText.match(/\bTV\s*[•·]\s*(\d+)\s*eps?\b/i);
       cards.push({ title, slug: itemSlug, detailsUrl: url.href, episode_count: countMatch ? Number(countMatch[1]) : 0 });
     });
-    selected = chooseFloxItem(cards, query) || cards[0] || null;
+    selected = chooseFloxItem(cards, query) || null;
   }
 
   if (!selected) throw new Error("NO_MATCH: Flox title not found in Hindi-Dub catalog");
