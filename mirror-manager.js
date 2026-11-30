@@ -599,19 +599,31 @@ async function extractFloxAnime(slug, season, episode) {
   throw new Error("PARSER_ERROR: Flox episode page returned no recognized player/embed URLs");
 }
 
+const ORDERED_MIRROR_PROVIDERS = [
+  { name: "animesalt.cx", fn: extractCx },
+  { name: "animesalttv.to", fn: extractTvTo },
+  { name: "animesalt.at", fn: extractAt },
+  { name: "animesalt.me", fn: extractMe },
+  { name: "anime-stream-x.vercel.app", fn: extractAnimStreamX },
+  { name: "watchanidub.blogspot.com", fn: extractWatchAniDub },
+  { name: "animecenter.pages.dev", fn: extractAnimeCenter },
+  { name: "floxanimeindia.in.net", fn: extractFloxAnime }
+];
+
 /**
- * 50x HYPER-SPEED RESOLVER:
+ * Prioritized Waterfall Episode Resolver with Per-Episode Reset:
  * 1. Checks Instant RAM Cache (0.001ms)
- * 2. Parallel Race Tier 1: floxanimeindia.in.net + anime-stream-x.vercel.app + animesalttv.to + animesalt.cx (~120ms)
- * 3. Fallback Race Tier 2: watchanidub.blogspot.com (Hindi Dub) + animecenter.pages.dev + animesalt.at + animesalt.me
+ * 2. For every episode, ALWAYS starts search at Provider #1 (animesalt.cx).
+ * 3. If Provider #1 misses, cascades sequentially to #2 -> #3 -> ... -> #8.
+ * 4. Each episode is evaluated independently from index 0; never continues from a fallback provider.
  */
-async function fetchEpisodeAbyssFromAllMirrors(slug, season, episode, preferredLanguage = "All") {
+async function fetchEpisodeWaterfall(slug, season, episode, preferredLanguage = "All") {
   const cleanSlug = String(slug || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   const sNum = Number(season) || 1;
   const eNum = Number(episode) || 1;
   const cacheKey = `${cleanSlug}:${sNum}:${eNum}`;
 
-  // 1. Instant Dual-Tier Cache Check (0.001ms)
+  // 1. Instant Cache Check (0.001ms)
   const cached = abyssMemoryCache.get(cacheKey);
   if (cached && Array.isArray(cached.links) && cached.links.length > 0) {
     const filtered = (preferredLanguage.toLowerCase() === "all")
@@ -632,73 +644,39 @@ async function fetchEpisodeAbyssFromAllMirrors(slug, season, episode, preferredL
 
   const startTime = Date.now();
 
-  // 2. Parallel Hot-Socket Race Tier 1 (FloxAnime, AnimStreamX, animesalttv.to, animesalt.cx)
-  try {
-    const tier1Result = await Promise.any([
-      extractFloxAnime(cleanSlug, sNum, eNum),
-      extractAnimStreamX(cleanSlug, sNum, eNum),
-      extractTvTo(cleanSlug, sNum, eNum),
-      extractCx(cleanSlug, sNum, eNum)
-    ]);
+  // 2. Strict Waterfall Loop: ALWAYS resets to index 0 (Primary Site #1) for every episode!
+  for (let i = 0; i < ORDERED_MIRROR_PROVIDERS.length; i++) {
+    const provider = ORDERED_MIRROR_PROVIDERS[i];
+    try {
+      const result = await provider.fn(cleanSlug, sNum, eNum);
+      if (result && Array.isArray(result.links) && result.links.length > 0) {
+        const elapsed = Date.now() - startTime;
+        console.log(`🌊 [Waterfall HIT (Rank #${i + 1})] ${provider.name} for ${cleanSlug} S${sNum}E${eNum} in ${elapsed}ms`);
 
-    const elapsed = Date.now() - startTime;
-    console.log(`⚡ [Tier 1 Turbo HIT] ${tier1Result.mirror} won race in ${elapsed}ms for ${cleanSlug} S${sNum}E${eNum}`);
+        abyssMemoryCache.set(cacheKey, {
+          sourceMirror: provider.name,
+          links: result.links
+        });
 
-    abyssMemoryCache.set(cacheKey, {
-      sourceMirror: tier1Result.mirror,
-      links: tier1Result.links
-    });
+        const filtered = (preferredLanguage.toLowerCase() === "all")
+          ? result.links
+          : result.links.filter(l => l.language.toLowerCase() === preferredLanguage.toLowerCase());
 
-    const filtered = (preferredLanguage.toLowerCase() === "all")
-      ? tier1Result.links
-      : tier1Result.links.filter(l => l.language.toLowerCase() === preferredLanguage.toLowerCase());
-
-    return {
-      success: true,
-      sourceMirror: tier1Result.mirror,
-      slug: cleanSlug,
-      season: sNum,
-      episode: eNum,
-      links: filtered.length > 0 ? filtered : tier1Result.links,
-      cached: false,
-      responseTimeMs: elapsed
-    };
-  } catch {
-    // Fallback to Tier 2
+        return {
+          success: true,
+          sourceMirror: provider.name,
+          slug: cleanSlug,
+          season: sNum,
+          episode: eNum,
+          links: filtered.length > 0 ? filtered : result.links,
+          cached: false,
+          responseTimeMs: elapsed
+        };
+      }
+    } catch {
+      // Current provider failed or missing episode; cascade to next provider in priority order
+    }
   }
-
-  // 3. Parallel Race Tier 2 (WatchAniDub Hindi, AnimeCenter Supabase, animesalt.at, animesalt.me)
-  try {
-    const tier2Result = await Promise.any([
-      extractWatchAniDub(cleanSlug, sNum, eNum),
-      extractAnimeCenter(cleanSlug, sNum, eNum),
-      extractAt(cleanSlug, sNum, eNum),
-      extractMe(cleanSlug, sNum, eNum)
-    ]);
-
-    const elapsed = Date.now() - startTime;
-    console.log(`⚡ [Tier 2 HIT] ${tier2Result.mirror} won fallback in ${elapsed}ms for ${cleanSlug} S${sNum}E${eNum}`);
-
-    abyssMemoryCache.set(cacheKey, {
-      sourceMirror: tier2Result.mirror,
-      links: tier2Result.links
-    });
-
-    const filtered = (preferredLanguage.toLowerCase() === "all")
-      ? tier2Result.links
-      : tier2Result.links.filter(l => l.language.toLowerCase() === preferredLanguage.toLowerCase());
-
-    return {
-      success: true,
-      sourceMirror: tier2Result.mirror,
-      slug: cleanSlug,
-      season: sNum,
-      episode: eNum,
-      links: filtered.length > 0 ? filtered : tier2Result.links,
-      cached: false,
-      responseTimeMs: elapsed
-    };
-  } catch {}
 
   return {
     success: false,
@@ -710,6 +688,10 @@ async function fetchEpisodeAbyssFromAllMirrors(slug, season, episode, preferredL
     reason: "NOT_FOUND_ON_ANY_MIRROR",
     responseTimeMs: Date.now() - startTime
   };
+}
+
+async function fetchEpisodeAbyssFromAllMirrors(slug, season, episode, preferredLanguage = "All") {
+  return fetchEpisodeWaterfall(slug, season, episode, preferredLanguage);
 }
 
 /**
@@ -826,6 +808,8 @@ function speculativePrefetch(slug, season, episodes = [1, 2, 3, 4]) {
 
 module.exports = {
   MIRROR_DOMAINS,
+  ORDERED_MIRROR_PROVIDERS,
+  fetchEpisodeWaterfall,
   fetchEpisodeAbyssFromAllMirrors,
   fetchEpisodeLinksFromAllMirrors,
   speculativePrefetch,

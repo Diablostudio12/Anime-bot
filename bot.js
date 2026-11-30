@@ -7,7 +7,7 @@ const { canWatchEpisode, recordWatch, formatStatus, isUserVip } = require("./sub
 const { findVideo, registerVideo, deliverProtectedVideo } = require("./video-vault");
 const { registerVipPayment } = require("./vip-payment");
 const { registerForceSubscribe } = require("./force-subscribe");
-const { fetchEpisodeAbyssFromAllMirrors, fetchEpisodeLinksFromAllMirrors, speculativePrefetch, isAbyssUrl, MIRROR_DOMAINS } = require("./mirror-manager");
+const { fetchEpisodeAbyssFromAllMirrors, fetchEpisodeWaterfall, ORDERED_MIRROR_PROVIDERS, fetchEpisodeLinksFromAllMirrors, speculativePrefetch, isAbyssUrl, MIRROR_DOMAINS } = require("./mirror-manager");
 const { formatSeasonOutput } = require("./episode-multilanguage");
 const { discoverAnimeSeries } = require("./anime-discovery");
 
@@ -801,23 +801,31 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
     const batchResults = await Promise.allSettled(
       batchEps.map(async (ep) => {
         const url = `${activeMirror}/episode/${slug}-${season}x${ep}/`;
+        // 1. Try primary active mirror first for this episode
         try {
           const res = await fetch(url, {
             method: "GET",
             headers: { "User-Agent": "Mozilla/5.0" },
             signal: AbortSignal.timeout(4500)
           });
-          if (res.status === 404) return { ep, url, ok: false, status: 404 };
           if (res.ok) {
             const html = await res.text();
             if (html.includes("iframe") || html.includes("abyss") || html.includes("options-1")) {
-              return { ep, url, ok: true, status: 200 };
+              return { ep, url, ok: true, status: 200, source: activeMirror };
             }
           }
-          return { ep, url, ok: false, status: res.status };
-        } catch (err) {
-          return { ep, url, ok: false, error: err.message };
-        }
+        } catch {}
+
+        // 2. Fallback: If primary mirror missed this episode, waterfall cascade through all mirrors!
+        try {
+          const fallback = await fetchEpisodeWaterfall(slug, season, ep);
+          if (fallback && fallback.success && fallback.links.length > 0) {
+            const fallbackUrl = `https://${fallback.sourceMirror || "animesalt.cx"}/episode/${slug}-${season}x${ep}/`;
+            return { ep, url: fallbackUrl, ok: true, status: 200, source: fallback.sourceMirror };
+          }
+        } catch {}
+
+        return { ep, url, ok: false, status: 404 };
       })
     );
 
@@ -826,13 +834,10 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
       if (item.status === "fulfilled" && item.value.ok) {
         episodes.set(item.value.ep, item.value.url);
         batchHits++;
-      } else if (item.status === "fulfilled" && item.value.status === 404) {
-        if (episodes.size > 0) {
-          seasonEnded = true;
-        }
       }
     }
 
+    // Only end season if an entire batch has 0 hits across ALL mirrors (consecutive missing block)
     if (episodes.size > 0 && batchHits === 0) {
       seasonEnded = true;
     }
