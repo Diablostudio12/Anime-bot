@@ -36,7 +36,7 @@ function normalizeEpisodeLink(item) {
   try { parsed = new URL(url); } catch { return null; }
   if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || isImageAssetUrl(parsed.href)) return null;
   const linkType = String(item && item.linkType || (item && item.isAbyss ? "ABYSS" : "DEFAULT")).toUpperCase();
-  const isAbyss = linkType === "ABYSS" || /abyssplayer\\.com|abyss\\.to|abysscdn/i.test(url);
+  const isAbyss = linkType === "ABYSS" || /abyssplayer\.com|abyss\.to|abysscdn/i.test(url);
   return {
     playerUrl: parsed.href,
     language: isAbyss ? normalizeLanguage(item.language) : "Default",
