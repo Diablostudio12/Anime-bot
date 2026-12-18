@@ -175,7 +175,7 @@ bot.command("start", async (ctx) => {
       "👋 Welcome to RYVAN Anime & AI Assistant!\n\n" +
       "🎬 Search Episode: /episode <anime> | <season> | <ep>\n" +
       "   Shortcut: Type `Solo Leveling s1 e2 Hindi`\n" +
-      "📥 Download Season CSV: /bulk <anime> | <season>\n" +
+      "📥 Download full Season TXT: /bulk <anime> | <season>\n" +
       "🔗 Extract Abyss Links: /abyss <url>\n" +
       "🌐 Inspect Links: /links <url>\n" +
       "💬 Or chat with me directly in English, Hindi, or Hinglish!\n\n" +
@@ -189,7 +189,7 @@ bot.command("help", async (ctx) => {
     "🎬 *Episodes & Anime*:\n" +
     "• `/episode <anime> | <season> | <ep>` — Search specific episode\n" +
     "• Shortcut: `Solo Leveling s1 e2 Hindi` or `Attack on Titan s4 e1`\n" +
-    "• `/bulk <anime> | <season>` — Scan & export entire season links (CSV)\n" +
+    "• `/bulk <anime> | <season>` — Export all episodes, languages & servers in one TXT file\n" +
     "• `/seasons <anime> | <season>` — Queue multi-season extraction\n" +
     "• `/abyss <url>` — Extract player streaming links from AnimeSalt episode\n\n" +
     "👑 *VIP & Membership*:\n" +
@@ -704,7 +704,6 @@ async function handleEpisode(ctx) {
 bot.command("episode", handleEpisode);
 async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
   const episodes = new Map(knownEpisodes);
-  const MAX_EPISODES = 30;
 
   // 1. Parallel Probe candidate mirrors to find which mirror hosts this season (10x faster via Promise.any)
   const candidateMirrors = [
@@ -713,16 +712,6 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
     "https://animesalt.at"
   ];
   const sourceSearches = candidateMirrors.map(url => ({ source: new URL(url).hostname, phase: "season-probe", outcome: "PENDING", statusCode: null }));
-
-  // Catalog discovery can supply the real episode list from AnimeSalt, FloxAnime,
-  // WatchAniDub or AnimeCenter. Treat that list as authoritative and don't force
-  // an AnimeSalt probe for a title that was found elsewhere.
-  if (episodes.size > 0) {
-    const result = [...episodes.entries()].sort((a, b) => a[0] - b[0]);
-    // No AnimeSalt probe ran on this path; don't report the initialized PENDING probes as requests.
-    result.sourceSearches = [];
-    return result;
-  }
 
   let activeMirror = "https://animesalt.cx";
   try {
@@ -748,20 +737,29 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
   } catch {
     console.log(`⚠️ AnimeSalt season probe missed S${season}; checking all configured source sites.`);
     try {
-      const firstEpisode = await fetchEpisodeLinksFromAllMirrors(slug, season, 1);
+      // Keep catalog-provided episode URLs and continue discovery after the highest known episode.
+      const firstEpisode = episodes.has(1)
+        ? { success: true, sourceSearches: [] }
+        : await fetchEpisodeLinksFromAllMirrors(slug, season, 1);
       sourceSearches.push(...(firstEpisode.sourceSearches || []));
-      if (!firstEpisode.success) {
+      if (firstEpisode.success && !episodes.has(1)) {
+        episodes.set(1, `https://animesalt.cx/episode/${slug}-${season}x1/`);
+      }
+      if (!firstEpisode.success && episodes.size === 0) {
         const empty = []; empty.sourceSearches = sourceSearches; return empty;
       }
-      episodes.set(1, `https://animesalt.cx/episode/${slug}-${season}x1/`);
 
-      // AnimeSalt doesn't host this title. Discover episode availability from the other configured source adapters.
+      // No hard episode ceiling: stop only after three consecutive empty batches.
       const SOURCE_DISCOVERY_BATCH = 2;
       let consecutiveEmptyBatches = 0;
-      for (let firstEp = 2; firstEp <= MAX_EPISODES; firstEp += SOURCE_DISCOVERY_BATCH) {
-        const epBatch = Array.from({ length: SOURCE_DISCOVERY_BATCH }, (_, idx) => firstEp + idx)
-          .filter(ep => ep <= MAX_EPISODES);
+      let highestKnownEpisode = Math.max(0, ...episodes.keys());
+      let firstEp = 2;
+      while (consecutiveEmptyBatches < 3) {
+        const epBatch = Array.from({ length: SOURCE_DISCOVERY_BATCH }, (_, idx) => firstEp + idx);
+        firstEp += SOURCE_DISCOVERY_BATCH;
+        const batchHasKnown = epBatch.some(ep => episodes.has(ep));
         const checks = await Promise.allSettled(epBatch.map(async ep => {
+          if (episodes.has(ep)) return { ep, success: true, known: true };
           const found = await fetchEpisodeLinksFromAllMirrors(slug, season, ep);
           sourceSearches.push(...(found.sourceSearches || []));
           return { ep, success: found.success };
@@ -769,14 +767,13 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
         let hits = 0;
         for (const check of checks) {
           if (check.status === "fulfilled" && check.value.success) {
-            episodes.set(check.value.ep, `https://animesalt.cx/episode/${slug}-${season}x${check.value.ep}/`);
+            if (!episodes.has(check.value.ep)) episodes.set(check.value.ep, `https://animesalt.cx/episode/${slug}-${season}x${check.value.ep}/`);
+            highestKnownEpisode = Math.max(highestKnownEpisode, check.value.ep);
             hits++;
           }
         }
-        if (hits === 0) consecutiveEmptyBatches++;
+        if (hits === 0 && !batchHasKnown && epBatch[epBatch.length - 1] >= highestKnownEpisode) consecutiveEmptyBatches++;
         else consecutiveEmptyBatches = 0;
-        // Continue past short episode gaps before concluding discovery.
-        if (consecutiveEmptyBatches >= 3 && episodes.size > 0) break;
       }
       const discovered = [...episodes.entries()].sort((a, b) => a[0] - b[0]);
       discovered.sourceSearches = sourceSearches;
@@ -789,14 +786,16 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
 
   // 2. 10x Turbo Batch Discovery (Concurrent batches of 6 episodes, 0 artificial delay)
   const BATCH_SIZE = 6;
-  let seasonEnded = false;
+  let consecutiveEmptyBatches = 0;
+  let highestKnownEpisode = Math.max(0, ...episodes.keys());
 
-  for (let startEp = 1; startEp <= MAX_EPISODES && !seasonEnded; startEp += BATCH_SIZE) {
+  for (let startEp = 1; consecutiveEmptyBatches < 3; startEp += BATCH_SIZE) {
     const batchEps = [];
-    for (let ep = startEp; ep < startEp + BATCH_SIZE && ep <= MAX_EPISODES; ep++) {
+    const batchHasKnown = Array.from({ length: BATCH_SIZE }, (_, idx) => episodes.has(startEp + idx)).some(Boolean);
+    for (let ep = startEp; ep < startEp + BATCH_SIZE; ep++) {
       if (!episodes.has(ep)) batchEps.push(ep);
     }
-    if (!batchEps.length) continue;
+    if (!batchEps.length) { consecutiveEmptyBatches = 0; continue; }
 
     const batchResults = await Promise.allSettled(
       batchEps.map(async (ep) => {
@@ -833,14 +832,14 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
     for (const item of batchResults) {
       if (item.status === "fulfilled" && item.value.ok) {
         episodes.set(item.value.ep, item.value.url);
+        highestKnownEpisode = Math.max(highestKnownEpisode, item.value.ep);
         batchHits++;
       }
     }
 
-    // Only end season if an entire batch has 0 hits across ALL mirrors (consecutive missing block)
-    if (episodes.size > 0 && batchHits === 0) {
-      seasonEnded = true;
-    }
+    // Ignore batches already covered by catalog URLs. Stop only after three real empty batches.
+    if (batchEps.length > 0 && batchHits === 0 && !batchHasKnown && startEp + BATCH_SIZE - 1 >= highestKnownEpisode) consecutiveEmptyBatches++;
+    else consecutiveEmptyBatches = 0;
   }
 
   const result = [...episodes.entries()].sort((a, b) => a[0] - b[0]);
@@ -851,7 +850,7 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
 async function collectBulkLinks(sorted, language = "All") {
   const results = [];
   const sourceStats = new Map();
-  const items = sorted.slice(0, 30);
+  const items = sorted;
   const wanted = String(language || "All").toLowerCase();
   const BATCH_SIZE = 2;
   for (let i = 0; i < items.length; i += BATCH_SIZE) {
@@ -954,7 +953,7 @@ bot.command("bulk", async (ctx) => {
   const seriesUrl = `https://animesalt.cx/series/${slug}/`;
   bulkBusy = true;
   try {
-    await ctx.reply("🔍 Scanning season episode listing...");
+    await ctx.reply("🔍 Scanning all available season episodes and player servers...");
     const response = await scrapeLimit(() => fetch(seriesUrl, {
       redirect: "error",
       signal: AbortSignal.timeout(15000)
@@ -985,37 +984,8 @@ bot.command("bulk", async (ctx) => {
       season,
       episodes
     );
-    const bulkLinks = await collectBulkLinks(sorted, language);
-    const escapeCsv = (value) =>
-      `"${String(value ?? "").replace(/"/g, '""')}"`;
-    const rows = [
-      ["Episode", "Language", "Player URL", "Status", "Error"],
-      ...bulkLinks.map(item => [
-        item.episode,
-        item.language,
-        item.playerUrl,
-        item.status || "SUCCESS",
-        item.error || ""
-      ])
-    ];
-    const csv = rows
-      .map(row => row.map(escapeCsv).join(","))
-      .join("\r\n");
-    const playerFilename =
-      `${slug}-season-${season}-players.csv`;
-    await ctx.replyWithDocument(
-      new InputFile(
-        Buffer.from("\uFEFF" + csv, "utf8"),
-        playerFilename
-      ),
-      {
-        caption:
-          `🎬 ${anime} — Season ${season}\n` +
-          `🌐 Language: ${language}\n` +
-          `🔗 Links found: ${bulkLinks.filter(x => x.status === "SUCCESS").length}\n` +
-          `📺 Episodes checked: ${Math.min(sorted.length, 30)}`
-      }
-    );
+    if (!sorted.length) return ctx.reply("⚠️ No episodes discovered for this season.");
+    const bulkLinks = await collectBulkLinks(sorted, "All");
     const seasonText = formatSeasonOutput({
       anime, season,
       episodes: sorted.map(([episode, episodeUrl]) => ({
@@ -1024,83 +994,16 @@ bot.command("bulk", async (ctx) => {
         links: bulkLinks.filter(r => r.episode === episode && r.status === "SUCCESS")
       }))
     });
-    await ctx.replyWithDocument(
-      new InputFile(Buffer.from(seasonText, "utf8"), slug + "-season-" + season + "-multilang.txt"),
-      { caption: anime + " — Season " + season + " | Multi-language + default servers" }
+    const filename = `${slug}-season-${season}-all-links.txt`;
+    await sendDocumentWithRetry(ctx, seasonText, filename,
+      `🎬 ${anime} — Season ${season} | ${sorted.length} episodes | ${bulkLinks.filter(x => x.status === "SUCCESS").length} links | All languages & servers`);
+    console.log("📦 Consolidated season export:", { episodes: sorted.length, links: bulkLinks.length, filename });
+    await ctx.reply(
+      `✅ Export complete: ${anime} Season ${season}\n` +
+      `Episodes: ${sorted.length} | Player links: ${bulkLinks.filter(x => x.status === "SUCCESS").length}\n` +
+      "One TXT file contains all discovered languages and servers.",
+      { link_preview_options: { is_disabled: true } }
     );
-    console.log("📦 Bulk extracted links:", bulkLinks.length);
-    const preview = bulkLinks.map(item =>
-      `E${item.episode} ${item.language}: ${item.playerUrl}`
-    ).join("\n\n");
-    const previewText =
-      "🔗 Bulk Player Links\n\n" +
-      (preview || "No matching player links found.");
-    const MAX_MESSAGE_LENGTH = 3500;
-    for (
-      let i = 0;
-      i < previewText.length;
-      i += MAX_MESSAGE_LENGTH
-    ) {
-      const chunk = previewText.slice(
-        i,
-        i + MAX_MESSAGE_LENGTH
-      );
-      await ctx.reply(chunk, {
-        link_preview_options: {
-          is_disabled: true
-        }
-      });
-    }
-    if (sorted.length > 0) {
-      const escapeCsv = (value) => {
-        const text = String(value ?? "");
-        return `"${text.replace(/"/g, '""')}"`;
-      };
-      const rows = [
-        ["Anime", "Season", "Episode", "Episode URL"],
-        ...sorted.map(([number, url]) => [
-          anime,
-          season,
-          number,
-          url
-        ])
-      ];
-      const csv = rows
-        .map(row => row.map(escapeCsv).join(","))
-        .join("\r\n");
-      const filename = `${slug}-season-${season}.csv`;
-      await ctx.replyWithDocument(
-        new InputFile(
-          Buffer.from("\uFEFF" + csv, "utf8"),
-          filename
-        ),
-        {
-          caption:
-            `📁 ${anime} — Season ${season}\n` +
-            `${sorted.length} episode URLs exported.`
-        }
-      );
-    }
-    if (!sorted.length) {
-      return ctx.reply(
-        "⚠️ No episodes discovered in the series page HTML."
-      );
-    }
-    const lines = sorted.map(
-      ([number, url]) => `E${number}: ${url}`
-    );
-    const report =
-      `🎬 ${anime}\n` +
-      `📺 Season ${season}\n` +
-      `🌐 Language requested: ${language}\n` +
-      `📄 Episodes discovered: ${sorted.length}\n\n` +
-      lines.join("\n") +
-      "\n\n⚠️ This listing may be incomplete.";
-    for (const chunk of report.match(/[\s\S]{1,4000}/g)) {
-      await ctx.reply(chunk, {
-        link_preview_options: { is_disabled: true }
-      });
-    }
   } catch (error) {
     console.error("Bulk discovery error:", error.message);
     await ctx.reply(isAccessBlocked(error) ? ACCESS_BLOCKED_MESSAGE : "❌ Bulk discovery failed.");
@@ -1108,7 +1011,7 @@ bot.command("bulk", async (ctx) => {
     activeBulkUsers.delete(userId);
   }
 });
-async function sendCsvWithRetry(ctx, csv, filename, caption) {
+async function sendDocumentWithRetry(ctx, csv, filename, caption) {
   const MAX_ATTEMPTS = 3;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
@@ -1121,7 +1024,7 @@ async function sendCsvWithRetry(ctx, csv, filename, caption) {
       );
     } catch (error) {
       console.error(
-        `CSV upload attempt ${attempt} failed:`,
+        `Document upload attempt ${attempt} failed:`,
         error.message
       );
       // Retry only network errors, not invalid files or Telegram API rejections.
@@ -1262,7 +1165,7 @@ const nowIso = () => new Date().toISOString();
 const findJob = id => state.jobs.find(j => j.id === id);
 function updateJob(job, patch) { Object.assign(job, patch, { updatedAt: nowIso() }); saveState(); }
 function shortJob(job) {
-  return `${job.id} | ${job.status}\n🎬 ${job.anime} | S${job.seasons.join(",")} | ${job.language}\n` +
+  return `${job.id} | ${job.status}\n🎬 ${job.anime} | S${job.seasons.join(",")} | All available languages\n` +
     `✅ ${job.counts.success}  ⚠️ ${job.counts.skipped}  ❌ ${job.counts.failed}  🛑 ${job.counts.rateLimited}  🚫 ${job.counts.blocked || 0}`;
 }
 async function safeReply(ctx, text) {
@@ -1273,7 +1176,7 @@ async function editProgress(ctx, job, message) {
   const processed = job.results.filter(r => ["SUCCESS", "SKIPPED", "FAILED", "RATE_LIMITED", "ACCESS_BLOCKED"].includes(r.status)).length;
   const pct = Math.round(100 * processed / job.seasons.length);
   const filled = Math.round(pct / 10);
-  const info = `📊 RYVAN Job ${job.id}\n🎬 ${job.anime} | ${job.language}\n` +
+  const info = `📊 RYVAN Job ${job.id}\n🎬 ${job.anime} | All available languages\n` +
     `${"█".repeat(filled)}${"░".repeat(10 - filled)} ${pct}%\n` +
     `📺 ${processed}/${job.seasons.length} seasons\n${message}`;
   if (job.progressMessageId) {
@@ -1309,6 +1212,7 @@ async function processSeasonJob(ctx, job) {
   await editProgress(ctx, job, "▶️ Started");
   let stoppedByLimit = false;
   let stoppedByAccess = false;
+  job.seasonOutputs = [];
   for (const season of job.seasons) {
     if (job.cancelRequested) break;
     if (job.results.some(r => r.season === season && ["SUCCESS", "SKIPPED", "RATE_LIMITED"].includes(r.status))) continue;
@@ -1331,16 +1235,10 @@ async function processSeasonJob(ctx, job) {
         await editProgress(ctx, job, `⚠️ Season ${season}: Empty`);
         continue;
       }
-      const rows = await collectBulkLinks(sorted, job.language);
+      const rows = await collectBulkLinks(sorted, "All");
       const sourceSearches = [...(sorted.sourceSearches || []), ...(rows.sourceSearches || [])];
       const limited = rows.some(r => r.status === "RATE_LIMITED");
-      const csvEscape = value => `"${String(value ?? "").replace(/"/g, '""')}"`;
-      const csv = [["Season", "Episode", "Language", "Player URL", "Status", "Error"],
-        ...rows.map(r => [season, r.episode, r.language, r.playerUrl, r.status, r.error])]
-        .map(row => row.map(csvEscape).join(",")).join("\r\n");
-      const filename = `${slug}-season-${season}-multi.csv`;
-      await sendCsvWithRetry(ctx, csv, filename,
-        `📺 ${job.anime} S${season} | ${sorted.length} episodes | ${rows.filter(r => r.status === "SUCCESS").length} links`);
+      const filename = `${slug}-season-${season}-all-links.txt`;
       const seasonText = formatSeasonOutput({
         anime: job.anime, season,
         episodes: sorted.map(([episode, episodeUrl]) => ({
@@ -1349,12 +1247,12 @@ async function processSeasonJob(ctx, job) {
           links: rows.filter(r => r.episode === episode && r.status === "SUCCESS")
         }))
       });
-      await sendCsvWithRetry(ctx, seasonText, slug + "-season-" + season + "-multilang.txt",
-        "Multi-language and all default-server links");
+      job.seasonOutputs = job.seasonOutputs || [];
+      job.seasonOutputs.push(seasonText);
       job.results = job.results.filter(r => r.season !== season);
       job.results.push({ season, status: limited ? "RATE_LIMITED" : "SUCCESS", episodes: sorted.length,
-        links: rows.filter(r => r.status === "SUCCESS").length, filename, sourceSearches, at: nowIso() });
-      updateJob(job, { message: `Season ${season} CSV uploaded` });
+        links: rows.filter(r => r.status === "SUCCESS").length, sourceSearches, at: nowIso() });
+      updateJob(job, { message: `Season ${season} links collected` });
       await editProgress(ctx, job, limited ? `🛑 Season ${season}: Rate limited` : `✅ Season ${season}: Sent`);
       if (limited) { stoppedByLimit = true; break; }
     } catch (error) {
@@ -1370,6 +1268,16 @@ async function processSeasonJob(ctx, job) {
     }
     if (!job.cancelRequested && season !== job.seasons[job.seasons.length - 1])
       await new Promise(resolve => setTimeout(resolve, 5000));
+  }
+  if (job.seasonOutputs.length) {
+    const combinedText = job.seasonOutputs.join("\n\n\n");
+    const outputName = `${String(job.anime).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}-all-seasons-links.txt`;
+    try {
+      await sendDocumentWithRetry(ctx, combinedText, outputName,
+        `🎬 ${job.anime} | ${job.seasonOutputs.length} season(s) | All discovered languages and servers`);
+    } catch (error) {
+      await safeReply(ctx, `⚠️ Consolidated file upload failed: ${String(error.message || error).slice(0, 180)}`);
+    }
   }
   const counts = { success: 0, skipped: 0, failed: 0, rateLimited: 0, blocked: 0 };
   for (const r of job.results) {
@@ -1400,7 +1308,7 @@ async function processSeasonJob(ctx, job) {
     return `• ${name}: ${outcome} (${stat.checks} episode checks; ${requestInfo}${stat.links ? `, ${stat.links} links` : ""})${reason}`;
   });
   const sourceDetail = sourceLines.length ? `\n\n🔎 Search Sources (actual bot requests)\n${sourceLines.join("\n")}` : "\n\n🔎 Search Sources: no source records";
-  const report = `📊 RYVAN Multi-Season Final Report\n🆔 ${job.id}\n🎬 ${job.anime} | ${job.language}\n` +
+  const report = `📊 RYVAN Multi-Season Final Report\n🆔 ${job.id}\n🎬 ${job.anime} | All available languages\n` +
     `✅ Successful seasons: ${counts.success}\n⚠️ Empty/skipped seasons: ${counts.skipped}\n` +
     `❌ Failed seasons: ${counts.failed}\n🛑 Rate-limited seasons: ${counts.rateLimited}\n🚫 Access-blocked seasons: ${counts.blocked}\n` +
     `📺 Processed: ${job.results.length}/${job.seasons.length}\nStatus: ${status}` + sourceDetail;

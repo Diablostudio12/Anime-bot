@@ -194,6 +194,20 @@ function isAbyssUrl(url) {
   return /abyssplayer\.com|abyss\.to|abysscdn/i.test(url);
 }
 
+function isImageAssetUrl(value) {
+  const raw = String(value || "").trim();
+  if (!raw || /^data:image\//i.test(raw)) return true;
+  let url;
+  try { url = new URL(raw); } catch { return true; }
+  const host = url.hostname.toLowerCase();
+  const path = url.pathname.toLowerCase();
+  if (/\.(?:avif|bmp|gif|jpe?g|png|svg|webp|ico|tif{1,2})$/i.test(path)) return true;
+  if (/(?:^|[./-])(image|images|img|poster|thumbnail|thumbs|covers|backdrop|avatars?)(?:[./-]|$)/i.test(host)) return true;
+  if (/(?:^|\/)(?:poster|thumbnail|thumb|cover|backdrop|logo|avatar|banner|still)(?:\/|$)/i.test(path)) return true;
+  if (/(?:^|[?&])(?:format|fm)=(?:avif|bmp|gif|jpe?g|png|svg|webp)(?:&|$)/i.test(url.search)) return true;
+  return false;
+}
+
 function getProxyFetchUrl(targetUrl) {
   const proxy = process.env.CF_PROXY_URL ? process.env.CF_PROXY_URL.trim().replace(/\/$/, "") : "";
   if (proxy && /^https?:\/\//i.test(proxy)) {
@@ -573,6 +587,8 @@ async function extractFloxAnime(slug, season, episode) {
   const rawUrls = [];
   $("[data-url], [data-src], [data-embed], [data-link], iframe[src], video[src], video source[src], a[href]").each((_, el) => {
     const node = $(el);
+    if (node.is("img, picture, source[srcset]")) return;
+    if (node.is("a") && node.find("img").length && !node.attr("title") && !node.text().trim()) return;
     for (const attr of ["data-url", "data-src", "data-embed", "data-link", "src", "href"]) {
       const value = node.attr(attr);
       if (value) rawUrls.push(value);
@@ -582,7 +598,7 @@ async function extractFloxAnime(slug, season, episode) {
   for (const raw of [...new Set(rawUrls)]) {
     let parsed;
     try { parsed = new URL(raw, watchUrl); } catch { continue; }
-    if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) continue;
+    if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || isImageAssetUrl(parsed.href)) continue;
     const host = parsed.hostname.toLowerCase();
     if (host === "floxanimeindia.in.net" || /google|facebook|instagram|youtube|telegram|discord|cloudflare/i.test(host)) continue;
     links.push({
@@ -707,11 +723,13 @@ async function extractDefaultServersFromEpisodePage(slug, season, episode, host)
   const candidates = [];
   $("iframe, video, video source, [data-url], [data-src], [data-link], a[href*='ravok'], a[href*='cybervynx']").each((_, el) => {
     const node = $(el);
+    if (node.is("img, picture, source[srcset]")) return;
+    if (node.is("a") && node.find("img").length && !node.attr("title") && !node.text().trim()) return;
     const values = ["data-src", "data-url", "data-link", "src", "href"].map(key => node.attr(key)).filter(Boolean);
     for (const raw of values) {
       let parsed;
       try { parsed = new URL(raw, pageUrl); } catch { continue; }
-      if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) continue;
+      if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || isImageAssetUrl(parsed.href)) continue;
       const targetHost = parsed.hostname.toLowerCase();
       if (targetHost === host || /animesalt|abyssplayer|abyss\.to|abysscdn/i.test(targetHost)) continue;
       if (/telegram|facebook|instagram|twitter|discord|youtube|google|cloudflare/i.test(targetHost)) continue;
@@ -775,7 +793,7 @@ async function fetchEpisodeLinksFromAllMirrors(slug, season, episode) {
       const playerUrl = String(item.playerUrl || item.link || "").trim();
       let parsed;
       try { parsed = new URL(playerUrl); } catch { continue; }
-      if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) continue;
+      if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || isImageAssetUrl(parsed.href)) continue;
       const isAbyss = item.isAbyss === true || /abyssplayer\.com|abyss\.to|abysscdn/i.test(playerUrl);
       links.push({
         language: isAbyss ? (item.language || "Unknown") : "Default",
