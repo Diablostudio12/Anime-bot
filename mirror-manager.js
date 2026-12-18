@@ -861,5 +861,6 @@ module.exports = {
   fetchEpisodeLinksFromAllMirrors,
   speculativePrefetch,
   isAbyssUrl,
+  explicitAbyssLanguage,
   abyssMemoryCache
 };
