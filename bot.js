@@ -1024,7 +1024,7 @@ async function sendDocumentWithRetry(ctx, csv, filename, caption) {
       );
     } catch (error) {
       console.error(
-        `CSV upload attempt ${attempt} failed:`,
+        `Document upload attempt ${attempt} failed:`,
         error.message
       );
       // Retry only network errors, not invalid files or Telegram API rejections.
@@ -1165,7 +1165,7 @@ const nowIso = () => new Date().toISOString();
 const findJob = id => state.jobs.find(j => j.id === id);
 function updateJob(job, patch) { Object.assign(job, patch, { updatedAt: nowIso() }); saveState(); }
 function shortJob(job) {
-  return `${job.id} | ${job.status}\n🎬 ${job.anime} | S${job.seasons.join(",")} | ${job.language}\n` +
+  return `${job.id} | ${job.status}\n🎬 ${job.anime} | S${job.seasons.join(",")} | All available languages\n` +
     `✅ ${job.counts.success}  ⚠️ ${job.counts.skipped}  ❌ ${job.counts.failed}  🛑 ${job.counts.rateLimited}  🚫 ${job.counts.blocked || 0}`;
 }
 async function safeReply(ctx, text) {
@@ -1176,7 +1176,7 @@ async function editProgress(ctx, job, message) {
   const processed = job.results.filter(r => ["SUCCESS", "SKIPPED", "FAILED", "RATE_LIMITED", "ACCESS_BLOCKED"].includes(r.status)).length;
   const pct = Math.round(100 * processed / job.seasons.length);
   const filled = Math.round(pct / 10);
-  const info = `📊 RYVAN Job ${job.id}\n🎬 ${job.anime} | ${job.language}\n` +
+  const info = `📊 RYVAN Job ${job.id}\n🎬 ${job.anime} | All available languages\n` +
     `${"█".repeat(filled)}${"░".repeat(10 - filled)} ${pct}%\n` +
     `📺 ${processed}/${job.seasons.length} seasons\n${message}`;
   if (job.progressMessageId) {
@@ -1308,7 +1308,7 @@ async function processSeasonJob(ctx, job) {
     return `• ${name}: ${outcome} (${stat.checks} episode checks; ${requestInfo}${stat.links ? `, ${stat.links} links` : ""})${reason}`;
   });
   const sourceDetail = sourceLines.length ? `\n\n🔎 Search Sources (actual bot requests)\n${sourceLines.join("\n")}` : "\n\n🔎 Search Sources: no source records";
-  const report = `📊 RYVAN Multi-Season Final Report\n🆔 ${job.id}\n🎬 ${job.anime} | ${job.language}\n` +
+  const report = `📊 RYVAN Multi-Season Final Report\n🆔 ${job.id}\n🎬 ${job.anime} | All available languages\n` +
     `✅ Successful seasons: ${counts.success}\n⚠️ Empty/skipped seasons: ${counts.skipped}\n` +
     `❌ Failed seasons: ${counts.failed}\n🛑 Rate-limited seasons: ${counts.rateLimited}\n🚫 Access-blocked seasons: ${counts.blocked}\n` +
     `📺 Processed: ${job.results.length}/${job.seasons.length}\nStatus: ${status}` + sourceDetail;
