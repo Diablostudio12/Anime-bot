@@ -752,7 +752,7 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
       // No hard episode ceiling: stop only after three consecutive empty batches.
       const SOURCE_DISCOVERY_BATCH = 2;
       let consecutiveEmptyBatches = 0;
-      let firstEp = Math.max(2, ...episodes.keys()) + 1;
+      let firstEp = 2;
       while (consecutiveEmptyBatches < 3) {
         const epBatch = Array.from({ length: SOURCE_DISCOVERY_BATCH }, (_, idx) => firstEp + idx);
         firstEp += SOURCE_DISCOVERY_BATCH;
@@ -766,7 +766,7 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
         for (const check of checks) {
           if (check.status === "fulfilled" && check.value.success) {
             if (!episodes.has(check.value.ep)) episodes.set(check.value.ep, `https://animesalt.cx/episode/${slug}-${season}x${check.value.ep}/`);
-            if (!check.value.known) hits++;
+            hits++;
           }
         }
         if (hits === 0) consecutiveEmptyBatches++;
@@ -787,10 +787,10 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
 
   for (let startEp = 1; consecutiveEmptyBatches < 3; startEp += BATCH_SIZE) {
     const batchEps = [];
-    for (let ep = startEp; ep < startEp + BATCH_SIZE && ep <= MAX_EPISODES; ep++) {
+    for (let ep = startEp; ep < startEp + BATCH_SIZE; ep++) {
       if (!episodes.has(ep)) batchEps.push(ep);
     }
-    if (!batchEps.length) continue;
+    if (!batchEps.length) { consecutiveEmptyBatches = 0; continue; }
 
     const batchResults = await Promise.allSettled(
       batchEps.map(async (ep) => {
