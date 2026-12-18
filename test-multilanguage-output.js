@@ -23,7 +23,7 @@ assert.equal(normalizeLanguage("Sub/Dub"), "Sub/Dub — Language unavailable");
 assert.equal(normalizeLanguage("Track-3"), "Unknown Track 3");
 assert.equal(normalizeLanguage("Hindi Dub"), "Hindi");
 assert.equal(getServerLabel("player.nekomux.com"), "Nekomux");
-assert.equal(getServerLabel("vidmoly.net"), "VidMoly");
+assert.equal(getServerLabel("vidmoly.net"), "VidMoly");\nassert.equal(getServerLabel("server6.example.com"), "Unknown Server");\nassert.equal(normalizeEpisodeLink({ playerUrl: "https://filesforever.link/embed/abc", serverLabel: "Server 6" }).serverLabel, "FilesForever");\nassert.equal(normalizeEpisodeLink({ playerUrl: "https://example.com/embed/abc", serverLabel: "Server 7" }).serverLabel, "Example");
 const block = formatEpisodeBlock({ episode: 33, title: "The New Target", episodeUrl: "https://animesalt.cx/episode/test-2x33/", links });
 assert.ok(block.includes("Episode 33 | The New Target"));
 assert.equal((block.match(/Server • /g) || []).length, 2);
