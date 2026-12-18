@@ -2,13 +2,15 @@
 
 function normalizeLanguage(value) {
   const raw = String(value || "").trim();
-  if (!raw) return "Unknown";
+  if (!raw || /^sub\s*\/\s*dub$/i.test(raw)) return "Sub/Dub — Language unavailable";
+  const track = raw.match(/^track\s*[-#]?\s*(\d+)$/i);
+  if (track) return "Unknown Track " + track[1];
   const key = raw.toLowerCase().replace(/[-_]/g, " ").replace(/\s+/g, " ");
   const aliases = {
     hindi: "Hindi", "hindi dub": "Hindi", "hindi dubbed": "Hindi",
     tamil: "Tamil", "tamil dub": "Tamil",
     malayalam: "Malayalam", "malayalam dub": "Malayalam",
-    telugu: "Telugu", "kannada": "Kannada",
+    telugu: "Telugu", "telugu dub": "Telugu", kannada: "Kannada",
     english: "English", "english dub": "English",
     japanese: "Japanese", "japanese sub": "Japanese",
     bangla: "Bangla", bengali: "Bangla"
@@ -30,6 +32,22 @@ function isImageAssetUrl(value) {
   return false;
 }
 
+function getServerLabel(hostname) {
+  const host = String(hostname || "").toLowerCase().replace(/^www\./, "");
+  const known = {
+    "player.nekomux.com": "Nekomux", "player.abyssplayer.com": "Abyss Player",
+    "abyssplayer.com": "Abyss Player", "ravok.buzz": "Ravok",
+    "rubystm.com": "RubySTM", "filesforever.link": "FilesForever",
+    "vidc.upns.pro": "VIDC", "vidmoly.net": "VidMoly", "voe.sx": "Voe",
+    "vidara.to": "Vidara", "filesunny-play.com": "FileSunny Play",
+    "blakiteapi.xyz": "Blakite"
+  };
+  if (known[host]) return known[host];
+  const parts = host.split(".");
+  const candidate = parts[0] === "player" || parts[0] === "embed" ? parts[1] : parts[0];
+  return String(candidate || host).replace(/[-_]+/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+}
+
 function normalizeEpisodeLink(item) {
   const url = String(item && (item.playerUrl || item.link) || "").trim();
   let parsed;
@@ -42,25 +60,26 @@ function normalizeEpisodeLink(item) {
     language: isAbyss ? normalizeLanguage(item.language) : "Default",
     linkType: isAbyss ? "ABYSS" : "DEFAULT",
     sourceMirror: String(item && (item.sourceMirror || item.mirror) || "").trim(),
-    serverLabel: String(item && (item.serverLabel || item.sourceMirror || item.mirror) || "").trim()
+    serverLabel: String(item && item.serverLabel || "").trim() || getServerLabel(parsed.hostname)
   };
 }
 
 function formatEpisodeBlock({ episode, title, episodeUrl, links = [] }) {
-  const safeLinks = links.map(normalizeEpisodeLink).filter(Boolean);
+  const safeLinks = [...new Map(links.map(normalizeEpisodeLink).filter(Boolean).map(link => [link.playerUrl, link])).values()];
   const defaults = safeLinks.filter(x => x.linkType === "DEFAULT");
   const abyss = safeLinks.filter(x => x.linkType === "ABYSS");
   const lines = ["Episode " + episode + " | " + String(title || "Untitled").trim()];
   if (episodeUrl) lines.push("Episode URL: " + episodeUrl);
-  for (const link of defaults) lines.push("Server • " + (link.serverLabel || "Default") + ": " + link.playerUrl);
-  for (const link of abyss) lines.push("Abyss (Multi-Lang) • " + link.language + (link.serverLabel ? " • " + link.serverLabel : "") + ": " + link.playerUrl);
+  const sourceLabel = link => link.sourceMirror && link.sourceMirror.toLowerCase() !== link.serverLabel.toLowerCase()
+    ? " • Source: " + link.sourceMirror : "";
+  for (const link of defaults) lines.push("Server • " + (link.serverLabel || "Unknown Server") + sourceLabel(link) + ": " + link.playerUrl);
+  for (const link of abyss) lines.push("Abyss (Multi-Lang) • " + link.language + " • " + (link.serverLabel || "Unknown Server") + sourceLabel(link) + ": " + link.playerUrl);
   return lines.join("\n");
 }
 
 function formatSeasonOutput({ anime, season, episodes = [] }) {
   const header = anime + " - Season " + season + " • " + episodes.length + " episodes";
-  return [header, "=".repeat(Math.min(72, Math.max(24, header.length))), ...episodes.map(formatEpisodeBlock)]
-    .join("\n\n");
+  return [header, "=".repeat(Math.min(72, Math.max(24, header.length))), ...episodes.map(formatEpisodeBlock)].join("\n\n");
 }
 
-module.exports = { normalizeLanguage, isImageAssetUrl, normalizeEpisodeLink, formatEpisodeBlock, formatSeasonOutput };
+module.exports = { normalizeLanguage, isImageAssetUrl, getServerLabel, normalizeEpisodeLink, formatEpisodeBlock, formatSeasonOutput };

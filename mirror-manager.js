@@ -324,7 +324,7 @@ async function extractAt(slug, season, episode) {
     mirror: "animesalt.at",
     links: unique.map((link, idx) => ({
       mirror: "animesalt.at",
-      language: idx === 0 ? "Hindi" : `Track-${idx + 1}`,
+      language: `Unknown Track ${idx + 1}`,
       playerUrl: link,
       isAbyss: true
     }))
@@ -458,7 +458,7 @@ async function extractAnimeCenter(slug, season, episode) {
     if (real && /^https?:\/\//i.test(real)) {
       links.push({
         mirror: "animecenter.pages.dev",
-        language: item.lang || "Sub/Dub",
+        language: item.lang || item.language || item.audio_language || item.audio || item.track_name || item.label || "Sub/Dub — Language unavailable",
         playerUrl: real,
         isAbyss: isAbyssUrl(real)
       });
@@ -733,10 +733,9 @@ async function extractDefaultServersFromEpisodePage(slug, season, episode, host)
       const targetHost = parsed.hostname.toLowerCase();
       if (targetHost === host || /animesalt|abyssplayer|abyss\.to|abysscdn/i.test(targetHost)) continue;
       if (/telegram|facebook|instagram|twitter|discord|youtube|google|cloudflare/i.test(targetHost)) continue;
-      const label = (node.attr("title") || node.attr("aria-label") || node.text() || "").replace(/\s+/g, " ").trim();
       candidates.push({
         language: "Default", playerUrl: parsed.href, linkType: "DEFAULT",
-        sourceMirror: host, serverLabel: label || "Default"
+        sourceMirror: host
       });
     }
   });
@@ -798,14 +797,19 @@ async function fetchEpisodeLinksFromAllMirrors(slug, season, episode) {
       links.push({
         language: isAbyss ? (item.language || "Unknown") : "Default",
         playerUrl: parsed.href, linkType: isAbyss ? "ABYSS" : "DEFAULT",
-        isAbyss, sourceMirror: item.mirror || item.sourceMirror || value.mirror || "",
-        serverLabel: item.serverLabel || (isAbyss ? "Abyss (Multi-Lang)" : "Default")
+        isAbyss, sourceMirror: item.sourceMirror || item.mirror || value.mirror || "",
+        serverLabel: item.serverLabel || ""
       });
     }
   }
-  const unique = [...new Map(links.map(item => [
-    item.linkType + "|" + String(item.language).toLowerCase() + "|" + item.playerUrl, item
-  ])).values()];
+  // De-duplicate exact URLs only. Preserve distinct server URLs.
+  const byUrl = new Map();
+  for (const item of links) {
+    const previous = byUrl.get(item.playerUrl);
+    const unknown = value => /^(?:unknown|sub\s*\/\s*dub|language unavailable)/i.test(String(value || ""));
+    if (!previous || (unknown(previous.language) && !unknown(item.language))) byUrl.set(item.playerUrl, item);
+  }
+  const unique = [...byUrl.values()];
   return { success: unique.length > 0, slug: cleanSlug, season: sNum, episode: eNum, title, links: unique, sourceSearches };
 }
 /**
