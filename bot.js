@@ -752,10 +752,12 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
       // No hard episode ceiling: stop only after three consecutive empty batches.
       const SOURCE_DISCOVERY_BATCH = 2;
       let consecutiveEmptyBatches = 0;
+      let highestKnownEpisode = Math.max(0, ...episodes.keys());
       let firstEp = 2;
       while (consecutiveEmptyBatches < 3) {
         const epBatch = Array.from({ length: SOURCE_DISCOVERY_BATCH }, (_, idx) => firstEp + idx);
         firstEp += SOURCE_DISCOVERY_BATCH;
+        const batchHasKnown = epBatch.some(ep => episodes.has(ep));
         const checks = await Promise.allSettled(epBatch.map(async ep => {
           if (episodes.has(ep)) return { ep, success: true, known: true };
           const found = await fetchEpisodeLinksFromAllMirrors(slug, season, ep);
@@ -766,10 +768,11 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
         for (const check of checks) {
           if (check.status === "fulfilled" && check.value.success) {
             if (!episodes.has(check.value.ep)) episodes.set(check.value.ep, `https://animesalt.cx/episode/${slug}-${season}x${check.value.ep}/`);
+            highestKnownEpisode = Math.max(highestKnownEpisode, check.value.ep);
             hits++;
           }
         }
-        if (hits === 0) consecutiveEmptyBatches++;
+        if (hits === 0 && !batchHasKnown && epBatch[epBatch.length - 1] >= highestKnownEpisode) consecutiveEmptyBatches++;
         else consecutiveEmptyBatches = 0;
       }
       const discovered = [...episodes.entries()].sort((a, b) => a[0] - b[0]);
@@ -784,9 +787,11 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
   // 2. 10x Turbo Batch Discovery (Concurrent batches of 6 episodes, 0 artificial delay)
   const BATCH_SIZE = 6;
   let consecutiveEmptyBatches = 0;
+  let highestKnownEpisode = Math.max(0, ...episodes.keys());
 
   for (let startEp = 1; consecutiveEmptyBatches < 3; startEp += BATCH_SIZE) {
     const batchEps = [];
+    const batchHasKnown = Array.from({ length: BATCH_SIZE }, (_, idx) => episodes.has(startEp + idx)).some(Boolean);
     for (let ep = startEp; ep < startEp + BATCH_SIZE; ep++) {
       if (!episodes.has(ep)) batchEps.push(ep);
     }
@@ -827,13 +832,14 @@ async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
     for (const item of batchResults) {
       if (item.status === "fulfilled" && item.value.ok) {
         episodes.set(item.value.ep, item.value.url);
+        highestKnownEpisode = Math.max(highestKnownEpisode, item.value.ep);
         batchHits++;
       }
     }
 
     // Ignore batches already covered by catalog URLs. Stop only after three real empty batches.
-    if (batchEps.length > 0 && batchHits === 0) consecutiveEmptyBatches++;
-    else if (batchHits > 0) consecutiveEmptyBatches = 0;
+    if (batchEps.length > 0 && batchHits === 0 && !batchHasKnown && startEp + BATCH_SIZE - 1 >= highestKnownEpisode) consecutiveEmptyBatches++;
+    else consecutiveEmptyBatches = 0;
   }
 
   const result = [...episodes.entries()].sort((a, b) => a[0] - b[0]);
