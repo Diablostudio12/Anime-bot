@@ -984,6 +984,7 @@ bot.command("bulk", async (ctx) => {
       season,
       episodes
     );
+    if (!sorted.length) return ctx.reply("⚠️ No episodes discovered for this season.");
     const bulkLinks = await collectBulkLinks(sorted, "All");
     const seasonText = formatSeasonOutput({
       anime, season,
@@ -997,56 +998,17 @@ bot.command("bulk", async (ctx) => {
     await sendCsvWithRetry(ctx, seasonText, filename,
       `🎬 ${anime} — Season ${season} | ${sorted.length} episodes | ${bulkLinks.filter(x => x.status === "SUCCESS").length} links | All languages & servers`);
     console.log("📦 Consolidated season export:", { episodes: sorted.length, links: bulkLinks.length, filename });
-    if (sorted.length > 0) {
-      const escapeCsv = (value) => {
-        const text = String(value ?? "");
-        return `"${text.replace(/"/g, '""')}"`;
-      };
-      const rows = [
-        ["Anime", "Season", "Episode", "Episode URL"],
-        ...sorted.map(([number, url]) => [
-          anime,
-          season,
-          number,
-          url
-        ])
-      ];
-      const csv = rows
-        .map(row => row.map(escapeCsv).join(","))
-        .join("\r\n");
-      const filename = `${slug}-season-${season}.csv`;
-      await ctx.replyWithDocument(
-        new InputFile(
-          Buffer.from("\uFEFF" + csv, "utf8"),
-          filename
-        ),
-        {
-          caption:
-            `📁 ${anime} — Season ${season}\n` +
-            `${sorted.length} episode URLs exported.`
-        }
-      );
-    }
     if (!sorted.length) {
       return ctx.reply(
         "⚠️ No episodes discovered in the series page HTML."
       );
     }
-    const lines = sorted.map(
-      ([number, url]) => `E${number}: ${url}`
+    await ctx.reply(
+      `✅ Export complete: ${anime} Season ${season}\n` +
+      `Episodes: ${sorted.length} | Player links: ${bulkLinks.filter(x => x.status === "SUCCESS").length}\n` +
+      "One TXT file contains all discovered languages and servers.",
+      { link_preview_options: { is_disabled: true } }
     );
-    const report =
-      `🎬 ${anime}\n` +
-      `📺 Season ${season}\n` +
-      `🌐 Language requested: ${language}\n` +
-      `📄 Episodes discovered: ${sorted.length}\n\n` +
-      lines.join("\n") +
-      "\n\n⚠️ This listing may be incomplete.";
-    for (const chunk of report.match(/[\s\S]{1,4000}/g)) {
-      await ctx.reply(chunk, {
-        link_preview_options: { is_disabled: true }
-      });
-    }
   } catch (error) {
     console.error("Bulk discovery error:", error.message);
     await ctx.reply(isAccessBlocked(error) ? ACCESS_BLOCKED_MESSAGE : "❌ Bulk discovery failed.");
