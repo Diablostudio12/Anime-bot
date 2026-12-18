@@ -261,7 +261,7 @@ async function extractTvTo(slug, season, episode) {
     .filter(e => isAbyssUrl(e.link))
     .map(e => ({
       mirror: "animesalttv.to",
-      language: e.language || "Hindi",
+      language: e.language || "Sub/Dub — Language unavailable",
       playerUrl: e.link,
       isAbyss: true
     }));
@@ -293,13 +293,38 @@ async function extractCx(slug, season, episode) {
     .filter(e => isAbyssUrl(e.link))
     .map(e => ({
       mirror: "animesalt.cx",
-      language: e.language || "Hindi",
+      language: e.language || "Sub/Dub — Language unavailable",
       playerUrl: e.link,
       isAbyss: true
     }));
 
   if (!valid.length) throw new Error("No Abyss links in decoded data");
   return { mirror: "animesalt.cx", links: valid };
+}
+
+function explicitAbyssLanguage(html, playerUrl) {
+  const source = String(html || "");
+  const at = source.indexOf(playerUrl);
+  if (at < 0) return "";
+  // Only accept language values attached to explicit metadata keys near this URL.
+  const context = source.slice(Math.max(0, at - 900), Math.min(source.length, at + playerUrl.length + 900));
+  const metadata = /(?:data-language|data-lang|data-audio-language|data-track-name|aria-label|title|language|audio_language|track_name|\blang)\s*["']?\s*[:=]\s*["']([^"'<>]{1,80})["']/gi;
+  const aliases = {
+    hi: "Hindi", hindi: "Hindi", "hindi dub": "Hindi",
+    ta: "Tamil", tamil: "Tamil", "tamil dub": "Tamil",
+    ml: "Malayalam", malayalam: "Malayalam",
+    te: "Telugu", telugu: "Telugu",
+    kn: "Kannada", kannada: "Kannada",
+    en: "English", english: "English",
+    ja: "Japanese", japanese: "Japanese",
+    bn: "Bangla", bangla: "Bangla", bengali: "Bangla"
+  };
+  let match;
+  while ((match = metadata.exec(context)) !== null) {
+    const value = match[1].trim().toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+    if (aliases[value]) return aliases[value];
+  }
+  return "";
 }
 
 async function extractAt(slug, season, episode) {
@@ -324,7 +349,7 @@ async function extractAt(slug, season, episode) {
     mirror: "animesalt.at",
     links: unique.map((link, idx) => ({
       mirror: "animesalt.at",
-      language: `Unknown Track ${idx + 1}`,
+      language: explicitAbyssLanguage(playerHtml, link) || `Unknown Track ${idx + 1}`,
       playerUrl: link,
       isAbyss: true
     }))
@@ -351,7 +376,7 @@ async function extractMe(slug, season, episode) {
           mirror: "animesalt.me",
           links: abyssItems.map(item => ({
             mirror: "animesalt.me",
-            language: item.lang || "Hindi",
+            language: item.lang || "Sub/Dub — Language unavailable",
             playerUrl: item.url,
             isAbyss: true
           }))
@@ -836,5 +861,6 @@ module.exports = {
   fetchEpisodeLinksFromAllMirrors,
   speculativePrefetch,
   isAbyssUrl,
+  explicitAbyssLanguage,
   abyssMemoryCache
 };

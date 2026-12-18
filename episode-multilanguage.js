@@ -45,6 +45,7 @@ function getServerLabel(hostname) {
   if (known[host]) return known[host];
   const parts = host.split(".");
   const candidate = parts[0] === "player" || parts[0] === "embed" ? parts[1] : parts[0];
+  if (!candidate || /^server\d*$/i.test(candidate) || /^(?:unknown|default)$/i.test(candidate)) return "Unknown Server";
   return String(candidate || host).replace(/[-_]+/g, " ").replace(/\b\w/g, c => c.toUpperCase());
 }
 
@@ -55,12 +56,16 @@ function normalizeEpisodeLink(item) {
   if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || isImageAssetUrl(parsed.href)) return null;
   const linkType = String(item && item.linkType || (item && item.isAbyss ? "ABYSS" : "DEFAULT")).toUpperCase();
   const isAbyss = linkType === "ABYSS" || /abyssplayer\.com|abyss\.to|abysscdn/i.test(url);
+  const suppliedServerLabel = String(item && item.serverLabel || "").trim();
+  const serverLabel = /^server\s*#?\d+$/i.test(suppliedServerLabel)
+    ? getServerLabel(parsed.hostname)
+    : suppliedServerLabel || getServerLabel(parsed.hostname);
   return {
     playerUrl: parsed.href,
     language: isAbyss ? normalizeLanguage(item.language) : "Default",
     linkType: isAbyss ? "ABYSS" : "DEFAULT",
     sourceMirror: String(item && (item.sourceMirror || item.mirror) || "").trim(),
-    serverLabel: String(item && item.serverLabel || "").trim() || getServerLabel(parsed.hostname)
+    serverLabel
   };
 }
 
