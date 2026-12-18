@@ -3,8 +3,10 @@
 function normalizeLanguage(value) {
   const raw = String(value || "").trim();
   if (!raw || /^sub\s*\/\s*dub$/i.test(raw)) return "Sub/Dub — Language unavailable";
-  const track = raw.match(/^track\s*[-#]?\s*(\d+)$/i);
-  if (track) return "Unknown Track " + track[1];
+  // Track/server ordinals are placeholders, not language metadata.
+  if (/^(?:track|server)\s*[-#]?\s*\d+$/i.test(raw)) {
+    return "Sub/Dub — Language unavailable";
+  }
   const key = raw.toLowerCase().replace(/[-_]/g, " ").replace(/\s+/g, " ");
   const aliases = {
     hindi: "Hindi", "hindi dub": "Hindi", "hindi dubbed": "Hindi",
