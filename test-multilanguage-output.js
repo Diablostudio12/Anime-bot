@@ -27,6 +27,14 @@ assert.equal(normalizeLanguage("Server 7"), "Sub/Dub — Language unavailable");
 assert.equal(normalizeLanguage("Hindi Dub"), "Hindi");
 assert.equal(explicitAbyssLanguage('<div data-language="Tamil"><iframe src="https://player.abyssplayer.com/abc"></iframe></div>', "https://player.abyssplayer.com/abc"), "Tamil");
 assert.equal(explicitAbyssLanguage('<iframe src="https://player.abyssplayer.com/abc"></iframe>', "https://player.abyssplayer.com/abc"), "");
+const adjacentTracks = '<div data-language="Tamil"><iframe src="https://player.abyssplayer.com/tamil"></iframe></div>' +
+  '<div data-language="English"><iframe src="https://player.abyssplayer.com/english"></iframe></div>' +
+  '<div data-language="Japanese"><iframe src="https://player.abyssplayer.com/japanese"></iframe></div>' +
+  '<div data-language="Telugu"><iframe src="https://player.abyssplayer.com/telugu"></iframe></div>';
+assert.equal(explicitAbyssLanguage(adjacentTracks, "https://player.abyssplayer.com/english"), "English");
+assert.equal(explicitAbyssLanguage(adjacentTracks, "https://player.abyssplayer.com/japanese"), "Japanese");
+assert.equal(explicitAbyssLanguage(adjacentTracks, "https://player.abyssplayer.com/telugu"), "Telugu");
+assert.equal(explicitAbyssLanguage(adjacentTracks, "https://player.abyssplayer.com/tamil"), "Tamil");
 assert.equal(getServerLabel("player.nekomux.com"), "Nekomux");
 assert.equal(getServerLabel("vidmoly.net"), "VidMoly");
 assert.equal(getServerLabel("server6.example.com"), "Unknown Server");
