@@ -304,29 +304,55 @@ async function extractCx(slug, season, episode) {
 
 function explicitAbyssLanguage(html, playerUrl) {
   const source = String(html || "");
-  const at = source.indexOf(playerUrl);
-  if (at < 0) return "";
-  // Only accept language values attached to explicit metadata keys near this URL.
-  const context = source.slice(Math.max(0, at - 900), Math.min(source.length, at + playerUrl.length + 900));
-  const metadata = /(?:data-language|data-lang|data-audio-language|data-track-name|aria-label|title|language|audio_language|track_name|\blang)\s*["']?\s*[:=]\s*["']([^"'<>]{1,80})["']/gi;
+  const target = String(playerUrl || "").trim();
+  if (!source || !target) return "";
+
   const aliases = {
     hi: "Hindi", hindi: "Hindi", "hindi dub": "Hindi",
     ta: "Tamil", tamil: "Tamil", "tamil dub": "Tamil",
     ml: "Malayalam", malayalam: "Malayalam",
     te: "Telugu", telugu: "Telugu",
     kn: "Kannada", kannada: "Kannada",
-    en: "English", english: "English",
-    ja: "Japanese", japanese: "Japanese",
+    en: "English", english: "English", "english dub": "English",
+    ja: "Japanese", japanese: "Japanese", "japanese sub": "Japanese",
     bn: "Bangla", bangla: "Bangla", bengali: "Bangla"
   };
-  let match;
-  while ((match = metadata.exec(context)) !== null) {
-    const value = match[1].trim().toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
-    if (aliases[value]) return aliases[value];
-  }
-  return "";
-}
+  const normalize = value => {
+    const key = String(value || "").trim().toLowerCase()
+      .replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+    return aliases[key] || "";
+  };
+  const metadataKeys = new Set([
+    "data-language", "data-lang", "data-audio-language",
+    "data-track-name", "data-audio", "lang"
+  ]);
 
+  // Match the exact player element, then inspect only its own wrapper metadata.
+  // A page-wide text window can assign a neighbouring track's language by mistake.
+  const $ = cheerio.load(source);
+  let detected = "";
+  $("[src], [href], [data-src], [data-url], [data-player-url], [data-link]").each((_, element) => {
+    if (detected) return;
+    const attrs = element.attribs || {};
+    const matchesTarget = Object.entries(attrs).some(([key, value]) => {
+      if (!["src", "href", "data-src", "data-url", "data-player-url", "data-link"].includes(key.toLowerCase())) return false;
+      try { return new URL(String(value || ""), target).href === new URL(target).href; }
+      catch { return String(value || "").trim() === target; }
+    });
+    if (!matchesTarget) return;
+
+    let node = $(element);
+    for (let depth = 0; depth <= 3 && node.length; depth += 1, node = node.parent()) {
+      const nodeAttrs = node[0]?.attribs || {};
+      for (const [key, value] of Object.entries(nodeAttrs)) {
+        if (!metadataKeys.has(key.toLowerCase())) continue;
+        const language = normalize(value);
+        if (language) { detected = language; return; }
+      }
+    }
+  });
+  return detected;
+}
 async function extractAt(slug, season, episode) {
   const url = `https://animesalt.at/episode/${slug}-${season}x${episode}/`;
   const html = await fastFetchText(url);
