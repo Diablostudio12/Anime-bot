@@ -175,7 +175,7 @@ bot.command("start", async (ctx) => {
       "👋 Welcome to RYVAN Anime & AI Assistant!\n\n" +
       "🎬 Search Episode: /episode <anime> | <season> | <ep>\n" +
       "   Shortcut: Type `Solo Leveling s1 e2 Hindi`\n" +
-      "📥 Download Season CSV: /bulk <anime> | <season>\n" +
+      "📥 Download full Season TXT: /bulk <anime> | <season>\n" +
       "🔗 Extract Abyss Links: /abyss <url>\n" +
       "🌐 Inspect Links: /links <url>\n" +
       "💬 Or chat with me directly in English, Hindi, or Hinglish!\n\n" +
@@ -189,7 +189,7 @@ bot.command("help", async (ctx) => {
     "🎬 *Episodes & Anime*:\n" +
     "• `/episode <anime> | <season> | <ep>` — Search specific episode\n" +
     "• Shortcut: `Solo Leveling s1 e2 Hindi` or `Attack on Titan s4 e1`\n" +
-    "• `/bulk <anime> | <season>` — Scan & export entire season links (CSV)\n" +
+    "• `/bulk <anime> | <season>` — Export all episodes, languages & servers in one TXT file\n" +
     "• `/seasons <anime> | <season>` — Queue multi-season extraction\n" +
     "• `/abyss <url>` — Extract player streaming links from AnimeSalt episode\n\n" +
     "👑 *VIP & Membership*:\n" +
@@ -984,7 +984,7 @@ bot.command("bulk", async (ctx) => {
       season,
       episodes
     );
-    const bulkLinks = await collectBulkLinks(sorted, language);
+    const bulkLinks = await collectBulkLinks(sorted, "All");
     const seasonText = formatSeasonOutput({
       anime, season,
       episodes: sorted.map(([episode, episodeUrl]) => ({
@@ -1278,7 +1278,7 @@ async function processSeasonJob(ctx, job) {
         await editProgress(ctx, job, `⚠️ Season ${season}: Empty`);
         continue;
       }
-      const rows = await collectBulkLinks(sorted, job.language);
+      const rows = await collectBulkLinks(sorted, "All");
       const sourceSearches = [...(sorted.sourceSearches || []), ...(rows.sourceSearches || [])];
       const limited = rows.some(r => r.status === "RATE_LIMITED");
       const filename = `${slug}-season-${season}-all-links.txt`;
