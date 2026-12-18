@@ -995,14 +995,9 @@ bot.command("bulk", async (ctx) => {
       }))
     });
     const filename = `${slug}-season-${season}-all-links.txt`;
-    await sendCsvWithRetry(ctx, seasonText, filename,
+    await sendDocumentWithRetry(ctx, seasonText, filename,
       `🎬 ${anime} — Season ${season} | ${sorted.length} episodes | ${bulkLinks.filter(x => x.status === "SUCCESS").length} links | All languages & servers`);
     console.log("📦 Consolidated season export:", { episodes: sorted.length, links: bulkLinks.length, filename });
-    if (!sorted.length) {
-      return ctx.reply(
-        "⚠️ No episodes discovered in the series page HTML."
-      );
-    }
     await ctx.reply(
       `✅ Export complete: ${anime} Season ${season}\n` +
       `Episodes: ${sorted.length} | Player links: ${bulkLinks.filter(x => x.status === "SUCCESS").length}\n` +
@@ -1016,7 +1011,7 @@ bot.command("bulk", async (ctx) => {
     activeBulkUsers.delete(userId);
   }
 });
-async function sendCsvWithRetry(ctx, csv, filename, caption) {
+async function sendDocumentWithRetry(ctx, csv, filename, caption) {
   const MAX_ATTEMPTS = 3;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
@@ -1256,8 +1251,8 @@ async function processSeasonJob(ctx, job) {
       job.seasonOutputs.push(seasonText);
       job.results = job.results.filter(r => r.season !== season);
       job.results.push({ season, status: limited ? "RATE_LIMITED" : "SUCCESS", episodes: sorted.length,
-        links: rows.filter(r => r.status === "SUCCESS").length, filename, sourceSearches, at: nowIso() });
-      updateJob(job, { message: `Season ${season} CSV uploaded` });
+        links: rows.filter(r => r.status === "SUCCESS").length, sourceSearches, at: nowIso() });
+      updateJob(job, { message: `Season ${season} links collected` });
       await editProgress(ctx, job, limited ? `🛑 Season ${season}: Rate limited` : `✅ Season ${season}: Sent`);
       if (limited) { stoppedByLimit = true; break; }
     } catch (error) {
@@ -1278,7 +1273,7 @@ async function processSeasonJob(ctx, job) {
     const combinedText = job.seasonOutputs.join("\n\n\n");
     const outputName = `${String(job.anime).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}-all-seasons-links.txt`;
     try {
-      await sendCsvWithRetry(ctx, combinedText, outputName,
+      await sendDocumentWithRetry(ctx, combinedText, outputName,
         `🎬 ${job.anime} | ${job.seasonOutputs.length} season(s) | All discovered languages and servers`);
     } catch (error) {
       await safeReply(ctx, `⚠️ Consolidated file upload failed: ${String(error.message || error).slice(0, 180)}`);
