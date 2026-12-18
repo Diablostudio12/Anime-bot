@@ -18,14 +18,14 @@ function normalizeLanguage(value) {
 
 function isImageAssetUrl(value) {
   const raw = String(value || "").trim();
-  if (!raw || /^data:image\\//i.test(raw)) return true;
+  if (!raw || /^data:image\//i.test(raw)) return true;
   let parsed;
   try { parsed = new URL(raw); } catch { return true; }
   const host = parsed.hostname.toLowerCase();
   const path = parsed.pathname.toLowerCase();
-  if (/\\.(?:avif|bmp|gif|jpe?g|png|svg|webp|ico|tif{1,2})$/i.test(path)) return true;
+  if (/\.(?:avif|bmp|gif|jpe?g|png|svg|webp|ico|tif{1,2})$/i.test(path)) return true;
   if (/(?:^|[./-])(image|images|img|poster|thumbnail|thumbs|covers|backdrop|avatars?)(?:[./-]|$)/i.test(host)) return true;
-  if (/(?:^|\\/)(?:poster|thumbnail|thumb|cover|backdrop|logo|avatar|banner|still)(?:\\/|$)/i.test(path)) return true;
+  if (/(?:^|\/)(?:poster|thumbnail|thumb|cover|backdrop|logo|avatar|banner|still)(?:\/|$)/i.test(path)) return true;
   if (/(?:^|[?&])(?:format|fm)=(?:avif|bmp|gif|jpe?g|png|svg|webp)(?:&|$)/i.test(parsed.search)) return true;
   return false;
 }
