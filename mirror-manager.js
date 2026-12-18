@@ -587,6 +587,8 @@ async function extractFloxAnime(slug, season, episode) {
   const rawUrls = [];
   $("[data-url], [data-src], [data-embed], [data-link], iframe[src], video[src], video source[src], a[href]").each((_, el) => {
     const node = $(el);
+    if (node.is("img, picture, source[srcset]")) return;
+    if (node.is("a") && node.find("img").length && !node.attr("title") && !node.text().trim()) return;
     for (const attr of ["data-url", "data-src", "data-embed", "data-link", "src", "href"]) {
       const value = node.attr(attr);
       if (value) rawUrls.push(value);
@@ -721,6 +723,8 @@ async function extractDefaultServersFromEpisodePage(slug, season, episode, host)
   const candidates = [];
   $("iframe, video, video source, [data-url], [data-src], [data-link], a[href*='ravok'], a[href*='cybervynx']").each((_, el) => {
     const node = $(el);
+    if (node.is("img, picture, source[srcset]")) return;
+    if (node.is("a") && node.find("img").length && !node.attr("title") && !node.text().trim()) return;
     const values = ["data-src", "data-url", "data-link", "src", "href"].map(key => node.attr(key)).filter(Boolean);
     for (const raw of values) {
       let parsed;
