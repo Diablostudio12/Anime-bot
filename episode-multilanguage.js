@@ -64,9 +64,9 @@ function normalizeEpisodeLink(item) {
   if (!isAbyss) return null;
 
   const rawLanguage = String(item && item.language || "").trim().toLowerCase()
-    .replace(/[-_]+/g, " ").replace(/\\s+/g, " ");
-  if (!/^(?:hi|hindi)(?:\\b|\\s|$)/i.test(rawLanguage) &&
-      !/^hindi\\s+(?:dub|dubbed|audio|track)\\b/i.test(rawLanguage)) return null;
+    .replace(/[-_]+/g, " ").replace(/\s+/g, " ");
+  if (!/^(?:hi|hindi)(?:\b|\s|$)/i.test(rawLanguage) &&
+      !/^hindi\s+(?:dub|dubbed|audio|track)\b/i.test(rawLanguage)) return null;
 
   return {
     playerUrl: parsed.href,
