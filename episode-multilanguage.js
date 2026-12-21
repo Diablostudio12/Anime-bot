@@ -56,31 +56,35 @@ function normalizeEpisodeLink(item) {
   let parsed;
   try { parsed = new URL(url); } catch { return null; }
   if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || isImageAssetUrl(parsed.href)) return null;
-  const linkType = String(item && item.linkType || (item && item.isAbyss ? "ABYSS" : "DEFAULT")).toUpperCase();
-  const isAbyss = linkType === "ABYSS" || /abyssplayer\.com|abyss\.to|abysscdn/i.test(url);
-  const suppliedServerLabel = String(item && item.serverLabel || "").trim();
-  const serverLabel = /^server\s*#?\d+$/i.test(suppliedServerLabel)
-    ? getServerLabel(parsed.hostname)
-    : suppliedServerLabel || getServerLabel(parsed.hostname);
+
+  const host = parsed.hostname.toLowerCase();
+  const isAbyss = host === "abyssplayer.com" || host.endsWith(".abyssplayer.com") ||
+    host === "abyss.to" || host.endsWith(".abyss.to") ||
+    host === "abysscdn" || host.endsWith(".abysscdn");
+  if (!isAbyss) return null;
+
+  const rawLanguage = String(item && item.language || "").trim().toLowerCase()
+    .replace(/[-_]+/g, " ").replace(/\\s+/g, " ");
+  if (!/^(?:hi|hindi)(?:\\b|\\s|$)/i.test(rawLanguage) &&
+      !/^hindi\\s+(?:dub|dubbed|audio|track)\\b/i.test(rawLanguage)) return null;
+
   return {
     playerUrl: parsed.href,
-    language: isAbyss ? normalizeLanguage(item.language) : "Default",
-    linkType: isAbyss ? "ABYSS" : "DEFAULT",
+    language: "Hindi",
+    linkType: "ABYSS",
     sourceMirror: String(item && (item.sourceMirror || item.mirror) || "").trim(),
-    serverLabel
+    serverLabel: "Abyss Player"
   };
 }
 
 function formatEpisodeBlock({ episode, title, episodeUrl, links = [] }) {
   const safeLinks = [...new Map(links.map(normalizeEpisodeLink).filter(Boolean).map(link => [link.playerUrl, link])).values()];
-  const defaults = safeLinks.filter(x => x.linkType === "DEFAULT");
   const abyss = safeLinks.filter(x => x.linkType === "ABYSS");
   const lines = ["Episode " + episode + " | " + String(title || "Untitled").trim()];
   if (episodeUrl) lines.push("Episode URL: " + episodeUrl);
   const sourceLabel = link => link.sourceMirror && link.sourceMirror.toLowerCase() !== link.serverLabel.toLowerCase()
     ? " • Source: " + link.sourceMirror : "";
-  for (const link of defaults) lines.push("Server • " + (link.serverLabel || "Unknown Server") + sourceLabel(link) + ": " + link.playerUrl);
-  for (const link of abyss) lines.push("Abyss (Multi-Lang) • " + link.language + " • " + (link.serverLabel || "Unknown Server") + sourceLabel(link) + ": " + link.playerUrl);
+  for (const link of abyss) lines.push("Abyss Player • " + link.language + " • " + (link.serverLabel || "Unknown Server") + sourceLabel(link) + ": " + link.playerUrl);
   return lines.join("\n");
 }
 
