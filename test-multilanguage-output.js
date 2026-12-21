@@ -37,7 +37,7 @@ assert.ok(!block.includes("tamil-1"));
 assert.ok(!block.includes("english-1"));
 assert.ok(!block.includes("ravok.buzz"));
 assert.ok(!block.includes("image.tmdb.org"));
-assert.equal((block.match(/Abyss Player •/g) || []).length, 1);
+assert.equal((block.match(/Abyss Player • Hindi •/g) || []).length, 1);
 
 const output = formatSeasonOutput({ anime: "Naruto Shippuden", season: 2, episodes: [
   { episode: 33, title: "The New Target", episodeUrl: "https://animesalt.cx/episode/test-2x33/", links }
