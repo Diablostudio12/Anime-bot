@@ -191,7 +191,22 @@ startSocketWarmer();
 
 function isAbyssUrl(url) {
   if (!url || typeof url !== "string") return false;
-  return /abyssplayer\.com|abyss\.to|abysscdn/i.test(url);
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === "abyssplayer.com" || host.endsWith(".abyssplayer.com") ||
+      host === "abyss.to" || host.endsWith(".abyss.to") ||
+      host === "abysscdn" || host.endsWith(".abysscdn");
+  } catch {
+    return false;
+  }
+}
+
+function isHindiAbyssLink(item) {
+  if (!item || !isAbyssUrl(String(item.playerUrl || item.link || ""))) return false;
+  const language = String(item.language || "").trim().toLowerCase()
+    .replace(/[_-]+/g, " ").replace(/\\s+/g, " ");
+  return /^(?:hi|hindi)(?:\\b|\\s|$)/i.test(language) ||
+    /^hindi\\s+(?:dub|dubbed|audio|track)\\b/i.test(language);
 }
 
 function isImageAssetUrl(value) {
@@ -467,8 +482,8 @@ async function extractWatchAniDub(slug, season, episode) {
         const links = [];
         for (const srv of epArr[epIdx]) {
           const pUrl = srv[1];
-          const pLang = srv[2] || "Hindi Dub";
-          if (pUrl && /^https?:\/\//i.test(pUrl)) {
+          const pLang = srv[2] || "";
+          if (pUrl && /^https?:\/\//i.test(pUrl) && isAbyssUrl(pUrl) && /^(?:hi|hindi)(?:\\b|\\s|$)/i.test(String(pLang).trim())) {
             links.push({
               mirror: "watchanidub.blogspot.com",
               language: pLang,
@@ -692,21 +707,20 @@ async function fetchEpisodeWaterfall(slug, season, episode, preferredLanguage = 
 
   // 1. Instant Cache Check (0.001ms)
   const cached = abyssMemoryCache.get(cacheKey);
-  if (cached && Array.isArray(cached.links) && cached.links.length > 0) {
-    const filtered = (preferredLanguage.toLowerCase() === "all")
-      ? cached.links
-      : cached.links.filter(l => l.language.toLowerCase() === preferredLanguage.toLowerCase());
-
-    return {
-      success: true,
-      sourceMirror: `${cached.sourceMirror} (⚡ 0ms HyperCache)`,
-      slug: cleanSlug,
-      season: sNum,
-      episode: eNum,
-      links: filtered.length > 0 ? filtered : cached.links,
-      cached: true,
-      responseTimeMs: 0.05
-    };
+  if (cached && Array.isArray(cached.links)) {
+    const hindiLinks = cached.links.filter(isHindiAbyssLink);
+    if (hindiLinks.length > 0) {
+      return {
+        success: true,
+        sourceMirror: `${cached.sourceMirror} (⚡ 0ms HyperCache)`,
+        slug: cleanSlug,
+        season: sNum,
+        episode: eNum,
+        links: hindiLinks,
+        cached: true,
+        responseTimeMs: 0.05
+      };
+    }
   }
 
   const startTime = Date.now();
@@ -716,18 +730,15 @@ async function fetchEpisodeWaterfall(slug, season, episode, preferredLanguage = 
     const provider = ORDERED_MIRROR_PROVIDERS[i];
     try {
       const result = await provider.fn(cleanSlug, sNum, eNum);
-      if (result && Array.isArray(result.links) && result.links.length > 0) {
+      const hindiLinks = (result && Array.isArray(result.links) ? result.links : []).filter(isHindiAbyssLink);
+      if (hindiLinks.length > 0) {
         const elapsed = Date.now() - startTime;
         console.log(`🌊 [Waterfall HIT (Rank #${i + 1})] ${provider.name} for ${cleanSlug} S${sNum}E${eNum} in ${elapsed}ms`);
 
         abyssMemoryCache.set(cacheKey, {
           sourceMirror: provider.name,
-          links: result.links
+          links: hindiLinks
         });
-
-        const filtered = (preferredLanguage.toLowerCase() === "all")
-          ? result.links
-          : result.links.filter(l => l.language.toLowerCase() === preferredLanguage.toLowerCase());
 
         return {
           success: true,
@@ -735,7 +746,7 @@ async function fetchEpisodeWaterfall(slug, season, episode, preferredLanguage = 
           slug: cleanSlug,
           season: sNum,
           episode: eNum,
-          links: filtered.length > 0 ? filtered : result.links,
+          links: hindiLinks,
           cached: false,
           responseTimeMs: elapsed
         };
@@ -802,11 +813,8 @@ async function fetchEpisodeLinksFromAllMirrors(slug, season, episode) {
     ["animesalttv.to", () => extractTvTo(cleanSlug, sNum, eNum)],
     ["animesalt.at", () => extractAt(cleanSlug, sNum, eNum)],
     ["animesalt.me", () => extractMe(cleanSlug, sNum, eNum)],
-    ...["animesalt.cx", "animesalttv.to", "animesalt.at", "animesalt.me"].map(host =>
-      [host, () => extractDefaultServersFromEpisodePage(cleanSlug, sNum, eNum, host)]),
-    ["anime-stream-x.vercel.app", () => extractAnimStreamX(cleanSlug, sNum, eNum)],
-    ["animecenter.pages.dev", () => extractAnimeCenter(cleanSlug, sNum, eNum)],
     ["watchanidub.blogspot.com", () => extractWatchAniDub(cleanSlug, sNum, eNum)],
+    ["animecenter.pages.dev", () => extractAnimeCenter(cleanSlug, sNum, eNum)],
     ["floxanimeindia.in.net", () => extractFloxAnime(cleanSlug, sNum, eNum)]
   ];
   const settled = await Promise.allSettled(tasks.map(async ([source, run]) => {
@@ -844,12 +852,14 @@ async function fetchEpisodeLinksFromAllMirrors(slug, season, episode) {
       let parsed;
       try { parsed = new URL(playerUrl); } catch { continue; }
       if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || isImageAssetUrl(parsed.href)) continue;
-      const isAbyss = item.isAbyss === true || /abyssplayer\.com|abyss\.to|abysscdn/i.test(playerUrl);
+      const candidate = {
+        language: item.language || "", playerUrl: parsed.href,
+        isAbyss: true, mirror: item.sourceMirror || item.mirror || value.mirror || ""
+      };
+      if (!isHindiAbyssLink(candidate)) continue;
       links.push({
-        language: isAbyss ? (item.language || "Unknown") : "Default",
-        playerUrl: parsed.href, linkType: isAbyss ? "ABYSS" : "DEFAULT",
-        isAbyss, sourceMirror: item.sourceMirror || item.mirror || value.mirror || "",
-        serverLabel: item.serverLabel || ""
+        language: "Hindi", playerUrl: parsed.href, linkType: "ABYSS",
+        isAbyss: true, sourceMirror: candidate.mirror, serverLabel: "Abyss Player"
       });
     }
   }
@@ -860,7 +870,7 @@ async function fetchEpisodeLinksFromAllMirrors(slug, season, episode) {
     const unknown = value => /^(?:unknown|sub\s*\/\s*dub|language unavailable)/i.test(String(value || ""));
     if (!previous || (unknown(previous.language) && !unknown(item.language))) byUrl.set(item.playerUrl, item);
   }
-  const unique = [...byUrl.values()];
+  const unique = [...byUrl.values()].filter(isHindiAbyssLink);
   return { success: unique.length > 0, slug: cleanSlug, season: sNum, episode: eNum, title, links: unique, sourceSearches };
 }
 /**
