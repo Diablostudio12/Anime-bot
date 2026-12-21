@@ -204,9 +204,9 @@ function isAbyssUrl(url) {
 function isHindiAbyssLink(item) {
   if (!item || !isAbyssUrl(String(item.playerUrl || item.link || ""))) return false;
   const language = String(item.language || "").trim().toLowerCase()
-    .replace(/[_-]+/g, " ").replace(/\\s+/g, " ");
-  return /^(?:hi|hindi)(?:\\b|\\s|$)/i.test(language) ||
-    /^hindi\\s+(?:dub|dubbed|audio|track)\\b/i.test(language);
+    .replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+  return /^(?:hi|hindi)(?:\b|\s|$)/i.test(language) ||
+    /^hindi\s+(?:dub|dubbed|audio|track)\b/i.test(language);
 }
 
 function isImageAssetUrl(value) {
@@ -483,7 +483,7 @@ async function extractWatchAniDub(slug, season, episode) {
         for (const srv of epArr[epIdx]) {
           const pUrl = srv[1];
           const pLang = srv[2] || "";
-          if (pUrl && /^https?:\/\//i.test(pUrl) && isAbyssUrl(pUrl) && /^(?:hi|hindi)(?:\\b|\\s|$)/i.test(String(pLang).trim())) {
+          if (pUrl && /^https?:\/\//i.test(pUrl) && isAbyssUrl(pUrl) && /^(?:hi|hindi)(?:\b|\s|$)/i.test(String(pLang).trim())) {
             links.push({
               mirror: "watchanidub.blogspot.com",
               language: pLang,
