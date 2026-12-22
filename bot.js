@@ -749,8 +749,13 @@ async function handleMovie(ctx, movieInfo) {
 }
 
 bot.command("movie", async ctx => {
-  const query = String(ctx.match || "").trim();
-  if (!query) return ctx.reply("Usage: /movie Anime Movie Title");
+  const parts = String(ctx.match || "").split("|").map(x => x.trim());
+  const query = parts[0] || "";
+  if (!query) return ctx.reply("Usage: /movie Anime Movie Title | Hindi");
+  const supported = ["All", "Hindi", "Tamil", "Malayalam", "Telugu", "Kannada", "English", "Japanese", "Bangla"];
+  const language = parts[1] ? supported.find(x => x.toLowerCase() === parts[1].toLowerCase()) : "All";
+  if (!language) return ctx.reply("❌ Unsupported movie audio language.");
+  ctx.requestedLanguage = language;
   const found = await discoverAnimeSeries(query);
   if (!found?.found || found.mediaType !== "movie") return ctx.reply("❌ Movie not found in AnimeSalt movie catalog.");
   return handleMovie(ctx, found);
