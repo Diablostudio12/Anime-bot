@@ -197,7 +197,7 @@ async function discoverAnimeMovie(query) {
   const statusOf = error => {
     const message = String(error?.message || error || "");
     const match = message.match(/HTTP\s*(\d{3})/i);
-    if (match) return \`HTTP_\${match[1]}\`;
+    if (match) return `HTTP_${match[1]}`;
     if (/timeout|timed out|abort/i.test(message)) return "TIMEOUT";
     return "ERROR";
   };
@@ -217,7 +217,7 @@ async function discoverAnimeMovie(query) {
     const candidates = new Map();
     const add = (value, title = "", phase = "catalog") => {
       try {
-        const u = new URL(String(value || ""), \`https://\${host}/\`);
+        const u = new URL(String(value || ""), `https://${host}/`);
         if (u.protocol !== "https:" || u.hostname.toLowerCase() !== host ||
             !/^\/(?:movie|movies)\//i.test(u.pathname)) return;
         u.hash = "";
@@ -229,16 +229,16 @@ async function discoverAnimeMovie(query) {
       } catch {}
     };
 
-    add(\`/movie/\${slug}/\`, clean, "direct-slug");
-    add(\`/movies/\${slug}/\`, clean, "direct-slug");
+    add(`/movie/${slug}/`, clean, "direct-slug");
+    add(`/movies/${slug}/`, clean, "direct-slug");
 
-    const searchUrl = \`https://\${host}/?s=\${encodeURIComponent(clean)}\`;
+    const searchUrl = `https://${host}/?s=${encodeURIComponent(clean)}`;
     try {
       const res = await fetch(getFetchUrl(searchUrl), {
         headers: { "User-Agent": "Mozilla/5.0", "Accept": "text/html,application/xhtml+xml" },
         signal: AbortSignal.timeout(5500)
       });
-      addStatus(host, "search", \`HTTP_\${res.status}\`);
+      addStatus(host, "search", `HTTP_${res.status}`);
       if (res.ok) {
         const html = await res.text();
         const $ = cheerio.load(html);
@@ -269,11 +269,11 @@ async function discoverAnimeMovie(query) {
     ];
     for (const sitemapPath of sitemapPaths) {
       try {
-        const res = await fetch(getFetchUrl(\`https://\${host}\${sitemapPath}\`), {
+        const res = await fetch(getFetchUrl(`https://${host}${sitemapPath}`), {
           headers: { "User-Agent": "Mozilla/5.0", "Accept": "application/xml,text/xml,*/*" },
           signal: AbortSignal.timeout(3500)
         });
-        addStatus(host, \`sitemap:\${sitemapPath}\`, \`HTTP_\${res.status}\`);
+        addStatus(host, `sitemap:${sitemapPath}`, `HTTP_${res.status}`);
         if (!res.ok) continue;
         const xml = (await res.text()).replace(/&amp;/g, "&");
         for (const match of xml.matchAll(/<loc>\s*([^<]+)\s*<\/loc>/gi)) {
@@ -283,7 +283,7 @@ async function discoverAnimeMovie(query) {
           add(loc, "", "sitemap");
         }
       } catch (error) {
-        addStatus(host, \`sitemap:\${sitemapPath}\`, statusOf(error), String(error?.message || error).slice(0, 100));
+        addStatus(host, `sitemap:${sitemapPath}`, statusOf(error), String(error?.message || error).slice(0, 100));
       }
     }
 
@@ -295,10 +295,10 @@ async function discoverAnimeMovie(query) {
     for (const candidate of ranked.slice(0, 8)) {
       try {
         const res = await fetch(getFetchUrl(candidate.url), {
-          headers: { "User-Agent": "Mozilla/5.0", "Accept": "text/html,application/xhtml+xml", "Referer": \`https://\${host}/\` },
+          headers: { "User-Agent": "Mozilla/5.0", "Accept": "text/html,application/xhtml+xml", "Referer": `https://${host}/` },
           signal: AbortSignal.timeout(5500)
         });
-        addStatus(host, \`movie-page:\${new URL(candidate.url).pathname}\`, \`HTTP_\${res.status}\`);
+        addStatus(host, `movie-page:${new URL(candidate.url).pathname}`, `HTTP_${res.status}`);
         if (!res.ok) continue;
         const html = await res.text();
         const $ = cheerio.load(html);
@@ -319,7 +319,7 @@ async function discoverAnimeMovie(query) {
           diagnostic: { reason: "FOUND", hosts }
         };
       } catch (error) {
-        addStatus(host, \`movie-page:\${new URL(candidate.url).pathname}\`, statusOf(error),
+        addStatus(host, `movie-page:${new URL(candidate.url).pathname}`, statusOf(error),
           String(error?.message || error).slice(0, 120));
       }
     }
