@@ -133,6 +133,15 @@ async function discoverAnimeSeries(query) {
     } catch {}
   }
 
+  // Movies are independent titles, not seasons; check their routes before legacy catalogs.
+  try {
+    const movieResult = await discoverAnimeMovie(query);
+    if (movieResult && movieResult.found) {
+      seriesMemoryCache.set(clean, movieResult); seriesMemoryCache.set(movieResult.slug, movieResult); saveSeriesCache();
+      return movieResult;
+    }
+  } catch {}
+
   // 2. Fallback: Search FloxAnimeIndia (Hindi Dubbed & Subbed Anime)
   try {
     const floxResult = await discoverFloxAnime(query);
@@ -167,6 +176,43 @@ async function discoverAnimeSeries(query) {
   } catch {}
 
   return { found: false, slug: clean };
+}
+
+async function discoverAnimeMovie(query) {
+  const clean = String(query || "").trim();
+  const slug = clean.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  if (!slug) return null;
+  const cheerio = require("cheerio");
+  const normalize = value => String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const scoreTitle = value => { const a = normalize(value), b = normalize(clean); return a === b ? 100 : (a.includes(b) || b.includes(a)) ? 65 : 0; };
+  for (const host of MIRRORS) {
+    const candidates = [], seen = new Set();
+    const add = (value, title = "") => {
+      try { const u = new URL(value, "https://" + host + "/");
+        if (u.hostname !== host || !/^https?:$/.test(u.protocol) || !/^\/(?:movie|movies)\//i.test(u.pathname)) return;
+        const key = u.href.replace(/\/?$/, "/"); if (seen.has(key)) return; seen.add(key);
+        candidates.push({ url: key, title: title || slugToCleanTitle(u.pathname.split("/").filter(Boolean).pop()) });
+      } catch {}
+    };
+    add("/movie/" + slug + "/"); add("/movies/" + slug + "/");
+    const searchUrl = "https://" + host + "/?s=" + encodeURIComponent(clean);
+    try { const res = await fetch(getFetchUrl(searchUrl), { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(5000) });
+      if (res.ok) { const $ = cheerio.load(await res.text()); $("a[href]").each((_, el) => { const n = $(el); add(n.attr("href"), n.attr("title") || n.text() || n.find("img").attr("alt")); }); }
+    } catch {}
+    for (const sitemapPath of ["/wp-sitemap-posts-movie-1.xml", "/sitemap-movies.xml", "/movie-sitemap.xml", "/sitemap.xml"]) {
+      try { const res = await fetch(getFetchUrl("https://" + host + sitemapPath), { headers: { "User-Agent": "Mozilla/5.0", "Accept": "application/xml,text/xml,*/*" }, signal: AbortSignal.timeout(3500) });
+        if (res.ok) for (const m of (await res.text()).matchAll(/<loc>\s*([^<]+)\s*<\/loc>/gi)) add(m[1].trim());
+      } catch {}
+    }
+    const best = candidates.map(x => ({ ...x, score: scoreTitle(x.title) })).filter(x => x.score > 0).sort((a,b) => b.score-a.score)[0];
+    if (!best) continue;
+    try { const res = await fetch(getFetchUrl(best.url), { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(5000) });
+      if (!res.ok) continue; const $ = cheerio.load(await res.text());
+      const title = ($("h1").first().text() || $(".entry-title").first().text() || $("title").first().text() || best.title).replace(/\s+/g, " ").trim().slice(0,180);
+      return { found:true, mediaType:"movie", slug:new URL(best.url).pathname.split("/").filter(Boolean).pop(), title, mirror:host, movieUrl:best.url, seasons:[], totalEpisodes:0, episodesBySeason:{}, totalMovies:1 };
+    } catch {}
+  }
+  return null;
 }
 
 function normalizeFloxTitle(value) {
@@ -396,32 +442,14 @@ function slugToCleanTitle(slug) {
  * Check karta hai ki kisi anime slug par diye gaye domain me Abyss source hai ya nahi.
  * Sirf boolean return karta hai (koi URL store ya return nahi karta).
  */
-async function verifyAnimeHasAbyssOnHost(host, slug) {
-  const probeUrls = [
-    `https://${host}/episode/${slug}-1x1/`,
-    `https://${host}/tv/${slug}-season-1/`,
-    `https://${host}/tv/${slug}/`,
-    `https://${host}/series/${slug}/`
-  ];
-
+async function verifyAnimeHasAbyssOnHost(host, slug, mediaType = "series") {
+  const probeUrls = mediaType === "movie"
+    ? [`https://${host}/movie/${slug}/`, `https://${host}/movies/${slug}/`]
+    : [`https://${host}/episode/${slug}-1x1/`, `https://${host}/tv/${slug}-season-1/`, `https://${host}/tv/${slug}/`, `https://${host}/series/${slug}/`];
   for (const targetUrl of probeUrls) {
-    try {
-      const res = await fetch(getFetchUrl(targetUrl), {
-        headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" },
-        signal: AbortSignal.timeout(4500)
-      });
-      if (!res.ok) continue;
-      const html = await res.text();
-
-      // Wahi exact patterns jo mirror-manager.js ke extractCx / extractTvTo / extractAt / extractMe use karte hain
-      if (
-        /(?:abyss-multilang\.php|player\.php)\?data=[A-Za-z0-9+/=]+/i.test(html) ||
-        /\/player\/abyss\/[A-Za-z0-9_-]+/i.test(html) ||
-        /triggerEpisode\s*\(/i.test(html) ||
-        /abyssplayer\.com|abyss\.to|abysscdn/i.test(html)
-      ) {
-        return true;
-      }
+    try { const res = await fetch(getFetchUrl(targetUrl), { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(4500) });
+      if (!res.ok) continue; const html = await res.text();
+      if (/(?:abyss-multilang\.php|player\.php)\?data=[A-Za-z0-9+/=]+|\/player\/abyss\/[A-Za-z0-9_-]+|triggerEpisode\s*\(|abyssplayer\.com|abyss\.to|abysscdn/i.test(html)) return true;
     } catch {}
   }
   return false;
@@ -441,6 +469,8 @@ async function discoverAllAbyssAnimeNames() {
       "/series/",
       "/anime/",
       "/tv/",
+      "/movies/",
+      "/movie/",
       "/az-list/",
       "/"
     ];
@@ -464,10 +494,11 @@ async function discoverAllAbyssAnimeNames() {
 
           $("a[href]").each((_, el) => {
             const href = String($(el).attr("href") || "");
-            const match = href.match(/\/(?:series|anime|tv)\/([a-z0-9-]+)\/?$/i);
+            const match = href.match(/\/(series|anime|tv|movies?|film)\/([a-z0-9-]+)\/?$/i);
             if (!match) return;
 
-            let slug = match[1].toLowerCase().replace(/-season-\d+$/, "");
+            const mediaType = /^(?:movies?|film)$/i.test(match[1]) ? "movie" : "series";
+            let slug = match[2].toLowerCase().replace(/-season-\d+$/, "");
             if (!slug || slug.length < 2 || /^(page|category|genre|tag)$/.test(slug)) return;
 
             const rawTitle = ($(el).attr("title") || $(el).text() || "").replace(/\s+/g, " ").trim();
@@ -476,7 +507,7 @@ async function discoverAllAbyssAnimeNames() {
               : slugToCleanTitle(slug);
 
             if (!animeCandidates.has(slug)) {
-              animeCandidates.set(slug, { title: cleanTitle, hosts: new Set() });
+              animeCandidates.set(slug, { title: cleanTitle, hosts: new Set(), mediaType });
             }
             animeCandidates.get(slug).hosts.add(host);
             foundInPage++;
@@ -502,7 +533,7 @@ async function discoverAllAbyssAnimeNames() {
       batch.map(async ([slug, info]) => {
         const hostsToCheck = [...info.hosts];
         for (const host of hostsToCheck) {
-          const hasAbyss = await verifyAnimeHasAbyssOnHost(host, slug);
+          const hasAbyss = await verifyAnimeHasAbyssOnHost(host, slug, info.mediaType);
           if (hasAbyss) {
             verifiedNames.add(info.title);
             break;
@@ -519,6 +550,7 @@ async function discoverAllAbyssAnimeNames() {
 
 module.exports = {
   discoverAnimeSeries,
+  discoverAnimeMovie,
   seriesMemoryCache,
   discoverWatchAniDub,
   discoverAnimeCenter,
