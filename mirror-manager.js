@@ -466,7 +466,7 @@ async function fetchMovieLinksFromPage(movieUrl, preferredLanguage = "All") {
         /(?:player|embed|stream|video|ravok|neko|vidmoly|voe|vidara)/i.test(host + parsed.pathname) ||
         /(?:server|watch|play)/i.test(language);
       if (node.is("a") && !playerLike) continue;
-      if (social || (host === page.hostname.toLowerCase() && !/\/player\/abyss\//i.test(parsed.pathname))) continue;
+      if (social || (host === page.hostname.toLowerCase() && !/\/(?:player|embed)(?:\/|$)/i.test(parsed.pathname))) continue;
       const data = parsed.searchParams.get("data"); if (data) decodeData(data);
       add(parsed.href, language);
     }
