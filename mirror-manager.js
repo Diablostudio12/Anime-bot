@@ -458,8 +458,17 @@ async function fetchMovieLinksFromPage(movieUrl, preferredLanguage = "All") {
     for (const key of ["src","data-src","data-url","data-link","data-player-url","href"]) {
       const raw = attrs[key]; if (!raw) continue;
       if (/^(?:javascript:|#|mailto:|tel:)/i.test(raw)) continue;
-      try { const u = new URL(raw, page.href); const data = u.searchParams.get("data"); if (data) decodeData(data); } catch {}
-      add(raw, language);
+      let parsed;
+      try { parsed = new URL(raw, page.href); } catch { continue; }
+      const host = parsed.hostname.toLowerCase();
+      const social = /(?:facebook|instagram|twitter|x\.com|discord|telegram|youtube|google|cloudflare)/i.test(host);
+      const playerLike = isAbyssUrl(parsed.href) || /\/player\/abyss\//i.test(parsed.pathname) ||
+        /(?:player|embed|stream|video|ravok|neko|vidmoly|voe|vidara)/i.test(host + parsed.pathname) ||
+        /(?:server|watch|play)/i.test(language);
+      if (node.is("a") && !playerLike) continue;
+      if (social || (host === page.hostname.toLowerCase() && !/\/player\/abyss\//i.test(parsed.pathname))) continue;
+      const data = parsed.searchParams.get("data"); if (data) decodeData(data);
+      add(parsed.href, language);
     }
   });
   const dataMatches = html.matchAll(/(?:abyss-multilang\.php|player\.php)\?[^"\x27\s>]*?data=([A-Za-z0-9+/=]+)/gi);
