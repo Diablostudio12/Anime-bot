@@ -116,6 +116,7 @@ async function discoverAnimeSeries(query) {
       const title = targetSlug.replace(/-/g, " ").replace(/\b\w/g, c => c.toUpperCase());
       const result = {
         found: true,
+        mediaType: "series",
         slug: targetSlug,
         title,
         mirror: host,
@@ -197,10 +198,12 @@ async function discoverAnimeMovie(query) {
     add("/movie/" + slug + "/"); add("/movies/" + slug + "/");
     const searchUrl = "https://" + host + "/?s=" + encodeURIComponent(clean);
     try { const res = await fetch(getFetchUrl(searchUrl), { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(5000) });
+      if (res.status === 403 || res.status === 429) break;
       if (res.ok) { const $ = cheerio.load(await res.text()); $("a[href]").each((_, el) => { const n = $(el); add(n.attr("href"), n.attr("title") || n.text() || n.find("img").attr("alt")); }); }
     } catch {}
     for (const sitemapPath of ["/wp-sitemap-posts-movie-1.xml", "/sitemap-movies.xml", "/movie-sitemap.xml", "/sitemap.xml"]) {
       try { const res = await fetch(getFetchUrl("https://" + host + sitemapPath), { headers: { "User-Agent": "Mozilla/5.0", "Accept": "application/xml,text/xml,*/*" }, signal: AbortSignal.timeout(3500) });
+        if (res.status === 403 || res.status === 429) break;
         if (res.ok) for (const m of (await res.text()).matchAll(/<loc>\s*([^<]+)\s*<\/loc>/gi)) add(m[1].trim());
       } catch {}
     }
