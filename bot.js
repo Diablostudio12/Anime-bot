@@ -785,8 +785,7 @@ bot.command("movie", async ctx => {
     };
     const reason = reasonMessages[diagnostic.reason] || "Movie lookup did not return a matching catalog entry.";
     console.warn(`[Movie discovery] not found query="${query}" reason=${diagnostic.reason || "UNKNOWN"}\n${hostSummary}`);
-    const detail = hostSummary ? "\n\n*Mirror diagnostics:*
-" + hostSummary : "";
+    const detail = hostSummary ? "\n\n*Mirror diagnostics:*\n" + hostSummary : "";
     return ctx.reply("❌ " + reason + detail, { parse_mode: "Markdown" });
   }
   console.log(`[Movie discovery] FOUND "${found.title}" on ${found.mirror}: ${found.movieUrl}`);
