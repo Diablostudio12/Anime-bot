@@ -9,7 +9,7 @@ const { registerVipPayment } = require("./vip-payment");
 const { registerForceSubscribe } = require("./force-subscribe");
 const { fetchEpisodeAbyssFromAllMirrors, fetchEpisodeWaterfall, ORDERED_MIRROR_PROVIDERS, fetchEpisodeLinksFromAllMirrors, fetchMovieLinksFromPage, speculativePrefetch, isAbyssUrl, MIRROR_DOMAINS } = require("./mirror-manager");
 const { formatSeasonOutput, formatMovieOutput } = require("./episode-multilanguage");
-const { discoverAnimeSeries } = require("./anime-discovery");
+const { discoverAnimeSeries, discoverAnimeMovie } = require("./anime-discovery");
 
 const ALLOWED_ANIME_DOMAINS = [
   "animesalt.cx", "www.animesalt.cx",
@@ -749,15 +749,46 @@ async function handleMovie(ctx, movieInfo) {
 }
 
 bot.command("movie", async ctx => {
-  const parts = String(ctx.match || "").split("|").map(x => x.trim());
-  const query = parts[0] || "";
+  const raw = String(ctx.match || "").trim();
+  const separator = raw.indexOf("|");
+  const query = (separator < 0 ? raw : raw.slice(0, separator)).trim();
+  const languageText = separator < 0 ? "" : raw.slice(separator + 1).trim();
   if (!query) return ctx.reply("Usage: /movie Anime Movie Title | Hindi");
   const supported = ["All", "Hindi", "Tamil", "Malayalam", "Telugu", "Kannada", "English", "Japanese", "Bangla"];
-  const language = parts[1] ? supported.find(x => x.toLowerCase() === parts[1].toLowerCase()) : "All";
-  if (!language) return ctx.reply("❌ Unsupported movie audio language.");
+  const language = languageText ? supported.find(x => x.toLowerCase() === languageText.toLowerCase()) : "All";
+  if (!language) return ctx.reply("❌ Unsupported movie audio language. Supported: " + supported.join(", "));
   ctx.requestedLanguage = language;
-  const found = await discoverAnimeSeries(query);
-  if (!found?.found || found.mediaType !== "movie") return ctx.reply("❌ Movie not found in AnimeSalt movie catalog.");
+
+  console.log(`🎬 [Movie discovery] query="${query}" language="${language}"`);
+  let found;
+  try {
+    found = await discoverAnimeMovie(query);
+  } catch (error) {
+    console.error("[Movie discovery] unexpected failure:", error.stack || error.message);
+    return ctx.reply("❌ Movie catalog lookup failed unexpectedly. Check bot logs for the discovery error.");
+  }
+  if (!found?.found || found.mediaType !== "movie") {
+    const diagnostic = found?.diagnostic || {};
+    const hostSummary = (diagnostic.hosts || []).map(item => {
+      const statuses = [...new Set((item.checks || []).map(check =>
+        check.status + (check.detail ? " (" + check.detail.slice(0, 45) + ")" : "")
+      ))].slice(0, 4);
+      return item.host + ": " + (statuses.join(", ") || "no response");
+    }).join("\n");
+    const reasonMessages = {
+      ALL_MIRRORS_BLOCKED_OR_RATE_LIMITED: "All checked AnimeSalt mirrors blocked or rate-limited the bot (HTTP 403/429).",
+      ALL_MIRRORS_RETURNED_404: "All checked AnimeSalt catalog endpoints returned HTTP 404.",
+      MIRROR_TIMEOUT: "AnimeSalt mirrors timed out before returning a catalog response.",
+      UPSTREAM_ERROR: "AnimeSalt mirrors returned server errors (HTTP 5xx).",
+      PARTIAL_MIRROR_FAILURE: "Some AnimeSalt mirrors were blocked, timed out, or returned server errors; the remaining responses had no matching movie.",
+      NO_MATCH: "Mirrors responded, but no matching movie page was found in their catalog."
+    };
+    const reason = reasonMessages[diagnostic.reason] || "Movie lookup did not return a matching catalog entry.";
+    console.warn(`[Movie discovery] not found query="${query}" reason=${diagnostic.reason || "UNKNOWN"}\n${hostSummary}`);
+    const detail = hostSummary ? "\n\n*Mirror diagnostics:*\n" + hostSummary : "";
+    return ctx.reply("❌ " + reason + detail, { parse_mode: "Markdown" });
+  }
+  console.log(`[Movie discovery] FOUND "${found.title}" on ${found.mirror}: ${found.movieUrl}`);
   return handleMovie(ctx, found);
 });
 async function discoverSeasonEpisodes(slug, season, knownEpisodes) {

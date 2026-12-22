@@ -182,40 +182,162 @@ async function discoverAnimeSeries(query) {
 async function discoverAnimeMovie(query) {
   const clean = String(query || "").trim();
   const slug = clean.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-  if (!slug) return null;
+  if (!slug) return { found: false, slug: "", diagnostic: { reason: "EMPTY_QUERY", hosts: [] } };
+
   const cheerio = require("cheerio");
-  const normalize = value => String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-  const scoreTitle = value => { const a = normalize(value), b = normalize(clean); return a === b ? 100 : (a.includes(b) || b.includes(a)) ? 65 : 0; };
+  const normalize = value => String(value || "").toLowerCase()
+    .replace(/&amp;/g, "&").replace(/[^a-z0-9]+/g, " ").trim();
+  const wanted = normalize(clean);
+  const hosts = [];
+  const addStatus = (host, phase, status, detail = "") => {
+    const record = hosts.find(x => x.host === host);
+    if (record) record.checks.push({ phase, status, detail });
+    else hosts.push({ host, checks: [{ phase, status, detail }] });
+  };
+  const statusOf = error => {
+    const message = String(error?.message || error || "");
+    const match = message.match(/HTTP\s*(\d{3})/i);
+    if (match) return `HTTP_${match[1]}`;
+    if (/timeout|timed out|abort/i.test(message)) return "TIMEOUT";
+    return "ERROR";
+  };
+  const scoreTitle = (title, url) => {
+    const titleNorm = normalize(title);
+    const pathSlug = normalize(new URL(url).pathname.split("/").filter(Boolean).pop());
+    if (titleNorm === wanted || pathSlug === wanted) return 100;
+    if (titleNorm && (titleNorm.includes(wanted) || wanted.includes(titleNorm))) return 75;
+    if (pathSlug && (pathSlug.includes(wanted) || wanted.includes(pathSlug))) return 70;
+    const wantedWords = wanted.split(/\s+/).filter(x => x.length > 1);
+    const titleWords = new Set((titleNorm + " " + pathSlug).split(/\s+/));
+    const overlap = wantedWords.filter(x => titleWords.has(x)).length;
+    return wantedWords.length ? Math.round((overlap / wantedWords.length) * 60) : 0;
+  };
+
   for (const host of MIRRORS) {
-    const candidates = [], seen = new Set();
-    const add = (value, title = "") => {
-      try { const u = new URL(value, "https://" + host + "/");
-        if (u.hostname !== host || !/^https?:$/.test(u.protocol) || !/^\/(?:movie|movies)\//i.test(u.pathname)) return;
-        const key = u.href.replace(/\/?$/, "/"); if (seen.has(key)) return; seen.add(key);
-        candidates.push({ url: key, title: title || slugToCleanTitle(u.pathname.split("/").filter(Boolean).pop()) });
+    const candidates = new Map();
+    const add = (value, title = "", phase = "catalog") => {
+      try {
+        const u = new URL(String(value || ""), `https://${host}/`);
+        if (u.protocol !== "https:" || u.hostname.toLowerCase() !== host ||
+            !/^\/(?:movie|movies)\//i.test(u.pathname)) return;
+        u.hash = "";
+        const url = u.href.replace(/\/?$/, "/");
+        const key = url.toLowerCase();
+        const label = String(title || "").replace(/\s+/g, " ").trim();
+        const previous = candidates.get(key);
+        if (!previous || (!previous.title && label)) candidates.set(key, { url, title: label, phase });
       } catch {}
     };
-    add("/movie/" + slug + "/"); add("/movies/" + slug + "/");
-    const searchUrl = "https://" + host + "/?s=" + encodeURIComponent(clean);
-    try { const res = await fetch(getFetchUrl(searchUrl), { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(5000) });
-      if (res.status === 403 || res.status === 429) break;
-      if (res.ok) { const $ = cheerio.load(await res.text()); $("a[href]").each((_, el) => { const n = $(el); add(n.attr("href"), n.attr("title") || n.text() || n.find("img").attr("alt")); }); }
-    } catch {}
-    for (const sitemapPath of ["/wp-sitemap-posts-movie-1.xml", "/sitemap-movies.xml", "/movie-sitemap.xml", "/sitemap.xml"]) {
-      try { const res = await fetch(getFetchUrl("https://" + host + sitemapPath), { headers: { "User-Agent": "Mozilla/5.0", "Accept": "application/xml,text/xml,*/*" }, signal: AbortSignal.timeout(3500) });
-        if (res.status === 403 || res.status === 429) break;
-        if (res.ok) for (const m of (await res.text()).matchAll(/<loc>\s*([^<]+)\s*<\/loc>/gi)) add(m[1].trim());
-      } catch {}
+
+    add(`/movie/${slug}/`, clean, "direct-slug");
+    add(`/movies/${slug}/`, clean, "direct-slug");
+
+    const searchUrl = `https://${host}/?s=${encodeURIComponent(clean)}`;
+    try {
+      const res = await fetch(getFetchUrl(searchUrl), {
+        headers: { "User-Agent": "Mozilla/5.0", "Accept": "text/html,application/xhtml+xml" },
+        signal: AbortSignal.timeout(5500)
+      });
+      addStatus(host, "search", `HTTP_${res.status}`);
+      if (res.ok) {
+        const html = await res.text();
+        const $ = cheerio.load(html);
+        $("a[href]").each((_, el) => {
+          const node = $(el);
+          const parentText = [node.text(), node.attr("title"), node.find("img").attr("alt"),
+            node.parent().text(), node.parent().parent().text()].filter(Boolean).join(" ");
+          add(node.attr("href"), parentText, "search-result");
+        });
+        $("[data-url], [data-href], [data-link]").each((_, el) => {
+          const node = $(el);
+          add(node.attr("data-url") || node.attr("data-href") || node.attr("data-link"),
+            node.text() || node.attr("title"), "search-data-link");
+        });
+      }
+    } catch (error) {
+      addStatus(host, "search", statusOf(error), String(error?.message || error).slice(0, 120));
     }
-    const best = candidates.map(x => ({ ...x, score: scoreTitle(x.title) })).filter(x => x.score > 0).sort((a,b) => b.score-a.score)[0];
-    if (!best) continue;
-    try { const res = await fetch(getFetchUrl(best.url), { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(5000) });
-      if (!res.ok) continue; const $ = cheerio.load(await res.text());
-      const title = ($("h1").first().text() || $(".entry-title").first().text() || $("title").first().text() || best.title).replace(/\s+/g, " ").trim().slice(0,180);
-      return { found:true, mediaType:"movie", slug:new URL(best.url).pathname.split("/").filter(Boolean).pop(), title, mirror:host, movieUrl:best.url, seasons:[], totalEpisodes:0, episodesBySeason:{}, totalMovies:1 };
-    } catch {}
+
+    const sitemapPaths = [
+      "/wp-sitemap-posts-movie-1.xml",
+      "/wp-sitemap-posts-movies-1.xml",
+      "/sitemap-movies.xml",
+      "/movie-sitemap.xml",
+      "/sitemap_index.xml",
+      "/wp-sitemap.xml",
+      "/sitemap.xml"
+    ];
+    for (const sitemapPath of sitemapPaths) {
+      try {
+        const res = await fetch(getFetchUrl(`https://${host}${sitemapPath}`), {
+          headers: { "User-Agent": "Mozilla/5.0", "Accept": "application/xml,text/xml,*/*" },
+          signal: AbortSignal.timeout(3500)
+        });
+        addStatus(host, `sitemap:${sitemapPath}`, `HTTP_${res.status}`);
+        if (!res.ok) continue;
+        const xml = (await res.text()).replace(/&amp;/g, "&");
+        for (const match of xml.matchAll(/<loc>\s*([^<]+)\s*<\/loc>/gi)) {
+          const loc = match[1].trim();
+          if (/sitemap/i.test(loc) && !/movie/i.test(loc) && sitemapPath !== "/sitemap.xml" &&
+              sitemapPath !== "/sitemap_index.xml" && sitemapPath !== "/wp-sitemap.xml") continue;
+          add(loc, "", "sitemap");
+        }
+      } catch (error) {
+        addStatus(host, `sitemap:${sitemapPath}`, statusOf(error), String(error?.message || error).slice(0, 100));
+      }
+    }
+
+    const ranked = [...candidates.values()]
+      .map(item => ({ ...item, score: scoreTitle(item.title, item.url) }))
+      .filter(item => item.score >= 55)
+      .sort((a, b) => b.score - a.score);
+
+    for (const candidate of ranked.slice(0, 8)) {
+      try {
+        const res = await fetch(getFetchUrl(candidate.url), {
+          headers: { "User-Agent": "Mozilla/5.0", "Accept": "text/html,application/xhtml+xml", "Referer": `https://${host}/` },
+          signal: AbortSignal.timeout(5500)
+        });
+        addStatus(host, `movie-page:${new URL(candidate.url).pathname}`, `HTTP_${res.status}`);
+        if (!res.ok) continue;
+        const html = await res.text();
+        const $ = cheerio.load(html);
+        const title = ($("h1").first().text() || $(".entry-title").first().text() ||
+          $("meta[property='og:title']").attr("content") || $("title").first().text() ||
+          candidate.title || slugToCleanTitle(new URL(candidate.url).pathname.split("/").filter(Boolean).pop()))
+          .replace(/\s+/g, " ").trim().replace(/\s*[|–-]\s*AnimeSalt.*$/i, "").slice(0, 180);
+        const finalScore = scoreTitle(title, candidate.url);
+        if (finalScore < 55) {
+          addStatus(host, "title-validation", "TITLE_MISMATCH", title.slice(0, 100));
+          continue;
+        }
+        return {
+          found: true, mediaType: "movie",
+          slug: new URL(candidate.url).pathname.split("/").filter(Boolean).pop(),
+          title, mirror: host, movieUrl: candidate.url,
+          seasons: [], totalEpisodes: 0, episodesBySeason: {}, totalMovies: 1,
+          diagnostic: { reason: "FOUND", hosts }
+        };
+      } catch (error) {
+        addStatus(host, `movie-page:${new URL(candidate.url).pathname}`, statusOf(error),
+          String(error?.message || error).slice(0, 120));
+      }
+    }
   }
-  return null;
+
+  const checks = hosts.flatMap(x => x.checks);
+  const blocked = checks.filter(x => x.status === "HTTP_403" || x.status === "HTTP_429");
+  const timeouts = checks.filter(x => x.status === "TIMEOUT");
+  const serverErrors = checks.filter(x => /^HTTP_5/.test(x.status));
+  const successfulPages = checks.filter(x => x.status === "HTTP_200").length;
+  const all404 = checks.length > 0 && checks.every(x => x.status === "HTTP_404");
+  let reason = "NO_MATCH";
+  if (blocked.length && !successfulPages) reason = "ALL_MIRRORS_BLOCKED_OR_RATE_LIMITED";
+  else if (all404) reason = "ALL_MIRRORS_RETURNED_404";
+  else if (timeouts.length && !successfulPages) reason = "MIRROR_TIMEOUT";
+  else if (serverErrors.length && !successfulPages) reason = "UPSTREAM_ERROR";
+  else if (blocked.length || timeouts.length || serverErrors.length) reason = "PARTIAL_MIRROR_FAILURE";
+  return { found: false, slug, diagnostic: { reason, hosts } };
 }
 
 function normalizeFloxTitle(value) {
