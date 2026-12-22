@@ -429,6 +429,69 @@ async function extractMe(slug, season, episode) {
   throw new Error("Episode trigger not found on me");
 }
 
+async function fetchMovieLinksFromPage(movieUrl, preferredLanguage = "All") {
+  let page;
+  try { page = new URL(movieUrl); } catch { throw new Error("Invalid movie page URL"); }
+  const allowedHosts = new Set(["animesalt.cx", "animesalttv.to", "animesalt.at", "animesalt.me"]);
+  if (page.protocol !== "https:" || !allowedHosts.has(page.hostname.toLowerCase()) || !/^\/(?:movie|movies)\//i.test(page.pathname)) {
+    throw new Error("Movie page must be an HTTPS AnimeSalt movie URL");
+  }
+  const html = await fastFetchText(page.href, { Referer: page.origin + "/" }, 7000);
+  const $ = cheerio.load(html);
+  const links = [];
+  const add = (raw, language = "") => {
+    try { const u = new URL(String(raw || "").replace(/&amp;/g, "&"), page.href);
+      if (!["http:", "https:"].includes(u.protocol) || u.username || u.password || isImageAssetUrl(u.href)) return;
+      const label = String(language || "Sub/Dub — Language unavailable").trim();
+      const key = u.href;
+      if (!links.some(x => x.playerUrl === key)) links.push({ playerUrl:key, language:label, linkType:isAbyssUrl(key) ? "ABYSS" : "EMBED", isAbyss:isAbyssUrl(key), sourceMirror:page.hostname, serverLabel:isAbyssUrl(key) ? "Abyss Player" : u.hostname });
+    } catch {}
+  };
+  const decodeData = raw => {
+    try { const decoded = JSON.parse(Buffer.from(String(raw).replace(/\s/g, ""), "base64").toString("utf8"));
+      for (const item of (Array.isArray(decoded) ? decoded : [])) add(item.link || item.url || item.src, item.language || item.lang || item.label);
+    } catch {}
+  };
+  $("iframe, video, source, [data-src], [data-url], [data-link], [data-player-url], a[href]").each((_, el) => {
+    const node = $(el), attrs = node[0]?.attribs || {};
+    const language = attrs["data-language"] || attrs["data-lang"] || attrs["data-audio-language"] || attrs.lang || node.text().trim();
+    for (const key of ["src","data-src","data-url","data-link","data-player-url","href"]) {
+      const raw = attrs[key]; if (!raw) continue;
+      if (/^(?:javascript:|#|mailto:|tel:)/i.test(raw)) continue;
+      let parsed;
+      try { parsed = new URL(raw, page.href); } catch { continue; }
+      const host = parsed.hostname.toLowerCase();
+      const social = /(?:facebook|instagram|twitter|x\.com|discord|telegram|youtube|google|cloudflare)/i.test(host);
+      const playerLike = isAbyssUrl(parsed.href) || /\/player\/abyss\//i.test(parsed.pathname) ||
+        /(?:player|embed|stream|video|ravok|neko|vidmoly|voe|vidara)/i.test(host + parsed.pathname) ||
+        /(?:server|watch|play)/i.test(language);
+      if (node.is("a") && !playerLike) continue;
+      if (social || (host === page.hostname.toLowerCase() && !/\/(?:player|embed)(?:\/|$)/i.test(parsed.pathname))) continue;
+      const data = parsed.searchParams.get("data"); if (data) decodeData(data);
+      add(parsed.href, language);
+    }
+  });
+  const dataMatches = html.matchAll(/(?:abyss-multilang\.php|player\.php)\?[^"\x27\s>]*?data=([A-Za-z0-9+/=]+)/gi);
+  for (const match of dataMatches) decodeData(match[1]);
+  const triggerMatches = html.matchAll(/triggerEpisode\s*\(\s*(\[[\s\S]*?\])\s*\)/g);
+  for (const match of triggerMatches) {
+    try { const rows = JSON.parse(match[1].replace(/&quot;/g, '"').replace(/&#039;/g, "'").replace(/&amp;/g, "&").replace(/\\\//g, "/"));
+      for (const item of rows) add(item.url || item.link || item.src, item.lang || item.language || item.label);
+    } catch {}
+  }
+  // AnimeSalt.at may keep the actual Abyss embed behind its own player route.
+  const abyssRoutes = [...new Set(links.filter(x => /\/player\/abyss\//i.test(x.playerUrl)).map(x => x.playerUrl))];
+  for (const route of abyssRoutes) {
+    try { const playerHtml = await fastFetchText(route, { Referer: page.href }, 6000);
+      const matches = playerHtml.match(/https?:\/\/[^"\x27\s<>]*abyssplayer\.com\/[A-Za-z0-9_-]+/g) || [];
+      for (const url of matches) add(url, "Sub/Dub — Language unavailable");
+    } catch {}
+  }
+  const wanted = String(preferredLanguage || "All").toLowerCase();
+  const filtered = wanted === "all" ? links : links.filter(x => String(x.language).toLowerCase().includes(wanted));
+  return { success:filtered.length > 0, mediaType:"movie", movieUrl:page.href, title:($("h1").first().text() || $(".entry-title").first().text() || $("title").first().text() || "Untitled").replace(/\s+/g," ").trim().slice(0,180), links:filtered, sourceMirror:page.hostname };
+}
+
 // 5. Source: anime-stream-x.vercel.app (High-Speed Vercel JSON API)
 async function extractAnimStreamX(slug, season, episode) {
   const episodeId = `${slug}-season-${season}-episode-${episode}`;
@@ -895,6 +958,7 @@ module.exports = {
   fetchEpisodeWaterfall,
   fetchEpisodeAbyssFromAllMirrors,
   fetchEpisodeLinksFromAllMirrors,
+  fetchMovieLinksFromPage,
   speculativePrefetch,
   isAbyssUrl,
   explicitAbyssLanguage,

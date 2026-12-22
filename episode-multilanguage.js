@@ -93,4 +93,19 @@ function formatSeasonOutput({ anime, season, episodes = [] }) {
   return [header, "=".repeat(Math.min(72, Math.max(24, header.length))), ...episodes.map(formatEpisodeBlock)].join("\n\n");
 }
 
-module.exports = { normalizeLanguage, isImageAssetUrl, getServerLabel, normalizeEpisodeLink, formatEpisodeBlock, formatSeasonOutput };
+function formatMovieOutput({ title, movieUrl, links = [] }) {
+  const unique = [...new Map(links.filter(item => item && /^https?:\/\//i.test(String(item.playerUrl || item.link || "")))
+    .map(item => [String(item.playerUrl || item.link), item])).values()];
+  const lines = ["Movie | " + String(title || "Untitled").trim()];
+  if (movieUrl) lines.push("Movie URL: " + movieUrl);
+  for (const item of unique) {
+    const url = String(item.playerUrl || item.link);
+    const language = normalizeLanguage(item.language);
+    const server = item.serverLabel || getServerLabel((() => { try { return new URL(url).hostname; } catch { return ""; } })());
+    lines.push((item.linkType === "ABYSS" ? "Abyss Player" : "Player / Embed") + " • " + language + " • " + server + ": " + url);
+  }
+  if (!unique.length) lines.push("No player/embed links were found on the movie page.");
+  return lines.join("\n");
+}
+
+module.exports = { formatMovieOutput, normalizeLanguage, isImageAssetUrl, getServerLabel, normalizeEpisodeLink, formatEpisodeBlock, formatSeasonOutput };
