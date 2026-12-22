@@ -436,7 +436,18 @@ async function fetchMovieLinksFromPage(movieUrl, preferredLanguage = "All") {
   if (page.protocol !== "https:" || !allowedHosts.has(page.hostname.toLowerCase()) || !/^\/(?:movie|movies)\//i.test(page.pathname)) {
     throw new Error("Movie page must be an HTTPS AnimeSalt movie URL");
   }
-  const html = await fastFetchText(page.href, { Referer: page.origin + "/" }, 7000);
+  let html;
+  try {
+    html = await fastFetchText(page.href, { Referer: page.origin + "/" }, 7000);
+  } catch (error) {
+    const message = String(error?.message || error);
+    const status = Number(message.match(/HTTP\s*(\d{3})/i)?.[1] || 0);
+    if (status === 403) throw new Error(`MOVIE_SOURCE_BLOCKED: ${page.hostname} returned HTTP 403`);
+    if (status === 404) throw new Error(`MOVIE_PAGE_NOT_FOUND: ${page.hostname} returned HTTP 404 for ${page.pathname}`);
+    if (status === 429) throw new Error(`MOVIE_SOURCE_RATE_LIMITED: ${page.hostname} returned HTTP 429`);
+    if (/timeout|abort|timed out/i.test(message)) throw new Error(`MOVIE_SOURCE_TIMEOUT: ${page.hostname} did not respond in time`);
+    throw new Error(`MOVIE_SOURCE_ERROR: ${page.hostname}: ${message.slice(0, 140)}`);
+  }
   const $ = cheerio.load(html);
   const links = [];
   const add = (raw, language = "") => {
