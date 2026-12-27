@@ -7,9 +7,9 @@ const { canWatchEpisode, recordWatch, formatStatus, isUserVip } = require("./sub
 const { findVideo, registerVideo, deliverProtectedVideo } = require("./video-vault");
 const { registerVipPayment } = require("./vip-payment");
 const { registerForceSubscribe } = require("./force-subscribe");
-const { fetchEpisodeAbyssFromAllMirrors, fetchEpisodeWaterfall, ORDERED_MIRROR_PROVIDERS, fetchEpisodeLinksFromAllMirrors, fetchMovieLinksFromPage, speculativePrefetch, isAbyssUrl, MIRROR_DOMAINS } = require("./mirror-manager");
-const { formatSeasonOutput, formatMovieOutput } = require("./episode-multilanguage");
-const { discoverAnimeSeries, discoverAnimeMovie } = require("./anime-discovery");
+const { fetchEpisodeAbyssFromAllMirrors, fetchEpisodeWaterfall, ORDERED_MIRROR_PROVIDERS, fetchEpisodeLinksFromAllMirrors, speculativePrefetch, isAbyssUrl, MIRROR_DOMAINS } = require("./mirror-manager");
+const { formatSeasonOutput } = require("./episode-multilanguage");
+const { discoverAnimeSeries } = require("./anime-discovery");
 
 const ALLOWED_ANIME_DOMAINS = [
   "animesalt.cx", "www.animesalt.cx",
@@ -553,18 +553,6 @@ async function postEpisodeRequestToVault({ anime, season, episode, requestedLang
   }
 }
 
-async function postMovieRequestToVault({ anime, links, movieUrl, userId, username }) {
-  const tokenToUse = uploaderBotToken || process.env.TELEGRAM_BOT_TOKEN;
-  if (!tokenToUse || !vaultStorageChannelId) return;
-  const list = (links || []).map(item => `• *${item.language || "Language unavailable"}*: \`${item.playerUrl || item.link}\``).join("\n") || "No player link";
-  const text = `📥 *New Movie Stream Request*\n\n🎬 *Movie:* ${anime}\n👤 *Requested By:* ${username ? "@" + username : "User ID: " + userId}\n\n🔗 *Player / Embed Links:*\n${list}\n\n📄 *Movie Page:* ${movieUrl}\n\n💡 Link a Telegram video with caption: \`${anime} | Hindi\` using /linkmovie.`;
-  const keyboard = new InlineKeyboard();
-  const first = links?.[0]?.playerUrl || links?.[0]?.link;
-  if (first && /^https?:\/\//i.test(first)) keyboard.url("▶️ Open Movie Player", first);
-  try { const client = new Bot(tokenToUse); await client.api.sendMessage(vaultStorageChannelId, text, { parse_mode:"Markdown", link_preview_options:{is_disabled:true}, reply_markup:keyboard }); }
-  catch (error) { console.warn("Movie vault post failed:", error.message); }
-}
-
 async function handleEpisode(ctx) {
   const input = (
     typeof ctx.episodeInput === "string"
@@ -714,83 +702,6 @@ async function handleEpisode(ctx) {
   }
 };
 bot.command("episode", handleEpisode);
-async function handleMovie(ctx, movieInfo) {
-  const anime = String(movieInfo?.title || "Anime Movie").trim();
-  const slug = String(movieInfo?.slug || "").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "");
-  const movieUrl = String(movieInfo?.movieUrl || "");
-  if (!slug || !movieUrl) return ctx.reply("❌ Movie page could not be resolved.");
-  const userId = ctx.from?.id;
-  const accessCheck = canWatchEpisode(state, userId);
-  if (!accessCheck.allowed) return ctx.reply(`⏳ Free limit reached. Next access in approximately ${accessCheck.remainingHours || process.env.COOLDOWN_HOURS || 16} hours. Use /vip for unlimited access.`);
-  const requestedLang = ctx.requestedLanguage || "All";
-  const vaultVideo = findVideo(state, slug, 0, 0, requestedLang === "All" ? "Hindi" : requestedLang);
-  if (vaultVideo?.fileId) {
-    try { await deliverProtectedVideo(bot, ctx.chat.id, vaultVideo, `🎬 *${anime}*\nFeature Film • ${vaultVideo.language || requestedLang}\n\n🔒 Protected Stream`); recordWatch(state, userId); saveState(); return; }
-    catch (error) { console.warn("Movie vault delivery failed:", error.message); }
-  }
-  try {
-    const result = await fetchMovieLinksFromPage(movieUrl, requestedLang);
-    if (!result.success || !result.links?.length) return ctx.reply(`❌ No playable movie embed was found for *${anime}*.`, { parse_mode:"Markdown" });
-    const watch = recordWatch(state, userId); saveState();
-    postMovieRequestToVault({ anime, links:result.links, movieUrl, userId, username:ctx.from?.username || "" }).catch(() => {});
-    const first = result.links[0].playerUrl;
-    const renderBaseUrl = (process.env.RENDER_EXTERNAL_URL || "").replace(/\/+$/, "");
-    const keyboard = new InlineKeyboard();
-    if (renderBaseUrl && first) keyboard.url("▶️ Play Movie", `${renderBaseUrl}/player?src=${encodeURIComponent(first)}&title=${encodeURIComponent(anime)}`).row();
-    else if (first) keyboard.url("▶️ Play Movie", first).row();
-    keyboard.url("🌐 Open Movie Page", movieUrl);
-    const output = formatMovieOutput({ title:anime, movieUrl, links:result.links });
-    const cooldown = watch.cooldownTriggered ? `\n\n⚠️ Free limit reached; next access unlocks after ${process.env.COOLDOWN_HOURS || 16} hours.` : "";
-    return ctx.reply(output + cooldown, { reply_markup:keyboard, link_preview_options:{is_disabled:true} });
-  } catch (error) {
-    console.error("Movie extraction failed:", error.message);
-    return ctx.reply(isAccessBlocked(error) ? ACCESS_BLOCKED_MESSAGE : `❌ Movie extraction failed: ${String(error.message).slice(0,180)}`);
-  }
-}
-
-bot.command("movie", async ctx => {
-  const raw = String(ctx.match || "").trim();
-  const separator = raw.indexOf("|");
-  const query = (separator < 0 ? raw : raw.slice(0, separator)).trim();
-  const languageText = separator < 0 ? "" : raw.slice(separator + 1).trim();
-  if (!query) return ctx.reply("Usage: /movie Anime Movie Title | Hindi");
-  const supported = ["All", "Hindi", "Tamil", "Malayalam", "Telugu", "Kannada", "English", "Japanese", "Bangla"];
-  const language = languageText ? supported.find(x => x.toLowerCase() === languageText.toLowerCase()) : "All";
-  if (!language) return ctx.reply("❌ Unsupported movie audio language. Supported: " + supported.join(", "));
-  ctx.requestedLanguage = language;
-
-  console.log(`🎬 [Movie discovery] query="${query}" language="${language}"`);
-  let found;
-  try {
-    found = await discoverAnimeMovie(query);
-  } catch (error) {
-    console.error("[Movie discovery] unexpected failure:", error.stack || error.message);
-    return ctx.reply("❌ Movie catalog lookup failed unexpectedly. Check bot logs for the discovery error.");
-  }
-  if (!found?.found || found.mediaType !== "movie") {
-    const diagnostic = found?.diagnostic || {};
-    const hostSummary = (diagnostic.hosts || []).map(item => {
-      const statuses = [...new Set((item.checks || []).map(check =>
-        check.status + (check.detail ? " (" + check.detail.slice(0, 45) + ")" : "")
-      ))].slice(0, 4);
-      return item.host + ": " + (statuses.join(", ") || "no response");
-    }).join("\n");
-    const reasonMessages = {
-      ALL_MIRRORS_BLOCKED_OR_RATE_LIMITED: "All checked AnimeSalt mirrors blocked or rate-limited the bot (HTTP 403/429).",
-      ALL_MIRRORS_RETURNED_404: "All checked AnimeSalt catalog endpoints returned HTTP 404.",
-      MIRROR_TIMEOUT: "AnimeSalt mirrors timed out before returning a catalog response.",
-      UPSTREAM_ERROR: "AnimeSalt mirrors returned server errors (HTTP 5xx).",
-      PARTIAL_MIRROR_FAILURE: "Some AnimeSalt mirrors were blocked, timed out, or returned server errors; the remaining responses had no matching movie.",
-      NO_MATCH: "Mirrors responded, but no matching movie page was found in their catalog."
-    };
-    const reason = reasonMessages[diagnostic.reason] || "Movie lookup did not return a matching catalog entry.";
-    console.warn(`[Movie discovery] not found query="${query}" reason=${diagnostic.reason || "UNKNOWN"}\n${hostSummary}`);
-    const detail = hostSummary ? "\n\n*Mirror diagnostics:*\n" + hostSummary : "";
-    return ctx.reply("❌ " + reason + detail, { parse_mode: "Markdown" });
-  }
-  console.log(`[Movie discovery] FOUND "${found.title}" on ${found.mirror}: ${found.movieUrl}`);
-  return handleMovie(ctx, found);
-});
 async function discoverSeasonEpisodes(slug, season, knownEpisodes) {
   const episodes = new Map(knownEpisodes);
 
@@ -1766,17 +1677,6 @@ bot.command("linkvideo", async (ctx) => {
   return ctx.reply(`✅ Video registered in Vault!\nKey: \`${record.key}\`\nFileId: \`${record.fileId.slice(0, 20)}...\``, { parse_mode: "Markdown" });
 });
 
-bot.command("linkmovie", async ctx => {
-  if (!isOwner(ctx)) return ctx.reply("⛔ This admin command is restricted to the bot owner.");
-  const parts = String(ctx.match || "").split("|").map(x => x.trim());
-  if (parts.length < 3) return ctx.reply("Usage: /linkmovie Movie Name | Language | telegramFileId [title]");
-  const [anime, language, fileId, ...titleParts] = parts;
-  if (!anime || !language || !fileId) return ctx.reply("❌ Movie name, language and Telegram file ID are required.");
-  const slug = anime.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-  const record = registerVideo(state, { slug, season:0, episode:0, language, fileId, title:titleParts.join(" ") || anime + " (Movie)" });
-  saveState(); return ctx.reply(`✅ Movie added to Vault!\nKey: \`${record.key}\`` , { parse_mode:"Markdown" });
-});
-
 // Phase 14: owner-only local Selenium Director recommendation bridge (optional).
 try {
   require("./ranking-telegram").registerRanking(bot, ownerId);
@@ -1791,13 +1691,6 @@ bot.on("callback_query:data", async (ctx, next) => {
     return next();
   }
   await ctx.answerCallbackQuery().catch(() => {});
-
-  if (data.startsWith("movie:")) {
-    const slug = data.split(":")[1];
-    const movieInfo = await discoverAnimeSeries(slug);
-    if (!movieInfo?.found || movieInfo.mediaType !== "movie") return ctx.reply("❌ Movie entry expired or not found. Search the title again.");
-    return handleMovie(ctx, movieInfo);
-  }
 
   if (data.startsWith("season:")) {
     // Format: season:<slug>:<seasonNumber>
@@ -2034,13 +1927,8 @@ bot.on("message:text", async (ctx) => {
   const query = cleanedMessage;
   const slug = query.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   if (slug.length >= 2 && slug.length <= 80) {
-    // Resolve both series and movie entries from AnimeSalt discovery.
+    // Check AnimeSalt website mirrors in real-time
     const seriesInfo = await discoverAnimeSeries(query);
-    if (seriesInfo.found && seriesInfo.mediaType === "movie") {
-      const movieTitle = seriesInfo.title || query;
-      const movieKeyboard = new InlineKeyboard().text("▶️ Extract Movie Player", `movie:${seriesInfo.slug}`);
-      return ctx.reply(`🎬 *${movieTitle}*\n\n🎞️ Anime Movie found on ${seriesInfo.mirror}.\nChoose below to extract the movie player/embed.`, { parse_mode:"Markdown", reply_markup:movieKeyboard });
-    }
     const animeTitle = seriesInfo.found && seriesInfo.title ? seriesInfo.title : query.replace(/\b\w/g, c => c.toUpperCase());
     const targetSlug = seriesInfo.found ? seriesInfo.slug : slug;
 
